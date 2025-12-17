@@ -3,6 +3,8 @@
 #pragma once
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 #include <stddef.h>
 #include <fcntl.h>
@@ -10,13 +12,10 @@
 #include <poll.h>
 #include <sys/types.h>
 
+#include "status.h"
+
 #define STDIO_TRANS    "stdio"
 #define HTTP_TRANS     "http"
-
-#define MCP_EOF 0
-#define MCP_ERROR -1
-#define MCP_TIMEOUT -2
-
 
 #define ERR_MSG_BUFF_SIZE 128
 

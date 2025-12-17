@@ -1,5 +1,11 @@
 // Author: Lorenzo Sibi
 
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
 #include "mcp.h"
 
 /* Client base APIs Implementation */
@@ -41,19 +47,23 @@ int mcp_client_send(mcp_Client* c, const char* method, const char* params_json) 
     return -1;
 }
 
-int mcp_client_recv(mcp_Client* c, char* out, size_t cap, int timeout_ms) {
-    if(!c || !out || cap == 0) return -1; // TODO: error handling
+int mcp_client_recv(mcp_Client *c, char *out, size_t cap, int timeout_ms) {
+    if(!c || !out || cap == 0) return MCP_ERROR; // TODO: error handling
     int result = c->transport->vtbl->recv_line(c->transport, out, cap, timeout_ms);
+    if(result == MCP_ERROR) {
+        perror("client recv");
+        return result;
+    }
     fprintf(stderr, "[C] Received (%d bytes): %s", result, out);
+    if(result == 0) fprintf(stderr, "\n");
     return result;
 }
 
-
 /* Server base APIs Implementation */
 
-mcp_Server* mcp_server_create(char* transport_str) {
+mcp_Server* mcp_server_create(char *transport_str) {
     mcp_Server* s = (mcp_Server*)malloc(sizeof(mcp_Server)); // TODO: malloc error handling
-    mcp_transport *transport;
+    mcp_transport *transport = NULL;
     if (strncmp(transport_str, STDIO_TRANS, 5) == 0) {
         transport = create_server_transport_stdio();
     } else if (strncmp(transport_str, HTTP_TRANS, 4)) {
@@ -64,18 +74,18 @@ mcp_Server* mcp_server_create(char* transport_str) {
     return s;
 }
 
-void mcp_server_destroy(mcp_Server* s) {
+void mcp_server_destroy(mcp_Server *s) {
     if(!s) return;
     s->transport->vtbl->close(s->transport);
     free(s->transport);
     free(s);
 }
 
-int mcp_server_recv(mcp_Server* s, char* out, size_t cap, int timeout_ms) {
+int mcp_server_recv(mcp_Server *s, char *out, size_t cap, int timeout_ms) {
     if(!s || !out || cap == 0) return MCP_ERROR;
     int result = s->transport->vtbl->recv_line(s->transport, out, cap, timeout_ms);
     if(result == MCP_ERROR) {
-        perror("server_recv");
+        perror("server recv");
         return result;
     }
     fprintf(stderr, "[S] Received (%d bytes): %s", result, out);
@@ -83,7 +93,7 @@ int mcp_server_recv(mcp_Server* s, char* out, size_t cap, int timeout_ms) {
     return result;
 }
 
-int mcp_server_send(mcp_Server* s, const char* method, const char* params_json) {
+int mcp_server_send(mcp_Server *s, const char *method, const char *params_json) {
     if(!s || !method) return -1;
     char buffer[1024];
     char* content;
@@ -100,16 +110,15 @@ int mcp_server_send(mcp_Server* s, const char* method, const char* params_json) 
     return -1;
 }
 
-void mcp_server_run(mcp_Server* server) {
-    server->transport->vtbl->open(server->transport, NULL);
+void mcp_server_run(mcp_Server *s) {
+    s->transport->vtbl->open(s->transport, NULL);
     int res = 1;
-
 
     while (res > 0) {
         char msg[256] = { 0 };
-        res = mcp_server_recv(server, msg, sizeof(msg), 5000);
+        res = mcp_server_recv(s, msg, sizeof(msg), 5000);
         sleep(1);
-        if (res > 0) mcp_server_send(server, "ping", NULL);
+        if (res > 0) mcp_server_send(s, "ping", NULL);
     }
 }
 
@@ -159,17 +168,17 @@ stdio_child mcp_spawn_server(const char *server_exe) {
 
 int main(void) {
     
+    mcp_Client* client = mcp_client_create("stdio");
+    
     stdio_child ch = mcp_spawn_server(NULL);
     
-    mcp_Client* client = mcp_client_create("stdio");
-    char msg[256];
-
     mcp_transport_stdio_bind_fds(client->transport, ch.from_chlid_r, ch.to_child_w, 1, 1);
     if (client->transport->vtbl->open(client->transport, NULL) != 0) {
         fprintf(stderr, "transport open failed\n");
         exit(1);
     }
-
+    
+    char msg[256];
     mcp_client_send(client, "ping", NULL);
     sleep(2);
     mcp_client_recv(client, msg, sizeof(msg), 5000);
