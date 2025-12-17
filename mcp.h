@@ -1,11 +1,9 @@
 // Author: Lorenzo Sibi
 
-#include <stdlib.h>
-#include <stdio.h>
-#include <string.h>
-#include <unistd.h>
-#include <sys/types.h>
-#include <sys/wait.h>
+#pragma once
+
+#include <stddef.h>
+
 #include "transport.h"
 #include "status.h"
 
@@ -27,4 +25,11 @@ int mcp_client_send(mcp_Client* c, const char* method, const char* params_json);
 int mcp_client_recv(mcp_Client* c, char* out, size_t cap, int timeout_ms);
 void mcp_client_destroy(mcp_Client* c);
 
+/* Server APIs */
 mcp_Server* mcp_server_create(char* transport_str);
+int mcp_server_recv(mcp_Server* s, char* out, size_t cap, int timeout_ms);
+int mcp_server_send(mcp_Server* s, const char* method, const char* params_json);
+void mcp_server_destroy(mcp_Server* s);
+void mcp_server_run(mcp_Server* server);
+
+stdio_child mcp_spawn_server(const char *server_exe);

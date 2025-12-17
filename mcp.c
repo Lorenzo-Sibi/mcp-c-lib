@@ -1,5 +1,11 @@
 // Author: Lorenzo Sibi
 
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
 #include "mcp.h"
 
 /* Client base APIs Implementation */
@@ -53,7 +59,7 @@ int mcp_client_recv(mcp_Client* c, char* out, size_t cap, int timeout_ms) {
 
 mcp_Server* mcp_server_create(char* transport_str) {
     mcp_Server* s = (mcp_Server*)malloc(sizeof(mcp_Server)); // TODO: malloc error handling
-    mcp_transport *transport;
+    mcp_transport *transport = NULL;
     if (strncmp(transport_str, STDIO_TRANS, 5) == 0) {
         transport = create_server_transport_stdio();
     } else if (strncmp(transport_str, HTTP_TRANS, 4)) {
