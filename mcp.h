@@ -1,8 +1,9 @@
-// Author: Lorenzo Sibi
-
 #pragma once
 
+// Author: Lorenzo Sibi
+
 #include <stddef.h>
+#include <wait.h>
 
 #include "transport.h"
 #include "status.h"

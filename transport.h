@@ -1,6 +1,5 @@
 // Author: Lorenzo Sibi
 
-#pragma once
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -58,10 +57,10 @@ typedef struct {
   pid_t pid;
 } stdio_child;
 
-const mcp_transport_vtbl* mcp_transport_stdio_vtbl(void);
+static inline const mcp_transport_vtbl* mcp_transport_stdio_vtbl(void);
 const mcp_transport_vtbl* mcp_transport_http_vtbl(void); // TODO (REQUIRED)
 const mcp_transport_vtbl* mcp_transport_tcp_vtbl(void); /* optional */
-void _perror(mcp_transport* t, const char *err_msg) {
+static inline void _perror(mcp_transport* t, const char *err_msg) {
     char msg[ERR_MSG_BUFF_SIZE];
     unsigned int owner = t ? t->owner : 0;
     const char *err = err_msg ? err_msg : "error";
@@ -228,7 +227,7 @@ static const mcp_transport_vtbl STDIO_VTBL = {
 
 const mcp_transport_vtbl* mcp_transport_stdio_vtbl(void){ return &STDIO_VTBL; }
 
-void mcp_transport_stdio_bind_fds(mcp_transport* t,
+static inline void mcp_transport_stdio_bind_fds(mcp_transport* t,
                                   int in_fd, int out_fd,
                                   int owns_in, int owns_out) {
   if (!t) return;
@@ -238,7 +237,7 @@ void mcp_transport_stdio_bind_fds(mcp_transport* t,
   t->owns_out = owns_out;
 }
 
-mcp_transport* alloc_stdio_transport() {
+static inline mcp_transport* alloc_stdio_transport() {
   mcp_transport* t = (mcp_transport*)malloc(sizeof(mcp_transport));
   if(!t) {
     perror("malloc: stdio client transport");
@@ -263,7 +262,7 @@ mcp_transport* alloc_stdio_transport() {
   3. The client reads JSON-RPC messages from its standard output (stdout) and sends messages to its standard input (stdin).
   4. The client MUST NOT write anything to the server’s stdin that is not a valid MCP message.
 */
-mcp_transport* create_client_transport_stdio() {
+static inline mcp_transport* create_client_transport_stdio() {
   mcp_transport* t = alloc_stdio_transport();
   t->owner = 'C';
   return t;
@@ -278,7 +277,7 @@ mcp_transport* create_client_transport_stdio() {
   5. The server MUST NOT write anything to its stdout that is not a valid MCP message.
 
 */
-mcp_transport* create_server_transport_stdio() {
+static inline mcp_transport* create_server_transport_stdio() {
   mcp_transport* t = alloc_stdio_transport();
   t->owner = 'S';
   return t;
