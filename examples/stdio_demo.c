@@ -1,5 +1,9 @@
 #include "mcp.h"
 
+#include <stdio.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
 int main(void) {
     stdio_child ch = mcp_spawn_server(NULL);
 
