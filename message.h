@@ -1,8 +1,10 @@
+#pragma once
+
 // Author: Lorenzo Sibi
 
+#include <stddef.h>
 
-#ifndef MESSAGE_H
-#define MESSAGE_H
+#include "json.h"
 
 #define REQUEST_MESSAGE         0x01
 #define RESPONSE_MESSAGE        0x02
@@ -12,43 +14,71 @@
 #define BATCH_REQUEST_MESSAGE   0x06
 #define BATCH_RESPONSE_MESSAGE  0x07
 
+#define MCP_METHOD_INITIALIZE  "initialize"
+#define MCP_METHOD_INITIALIZED "notifications/initialized"
+#define MCP_METHOD_PING        "ping"
+#define MCP_METHOD_ECHO        "echo"
+#define MCP_METHOD_TOOLS_LIST  "tools/list"
+#define MCP_METHOD_TOOLS_CALL  "tools/call"
+#define MCP_METHOD_CANCELLED   "notifications/cancelled"
 
-// TODO: since both Notifications and requests have a "method" field, we should define constant strings for them
-#define REQ_METHOD_PING         "ping"
-#define REQ_METHOD_ECHO         "echo"
-#define REQ_METHOD_INITIALIZE   "initialize"
-
-#define NOT_METHOD_CANCEL       "notifications/cancelled"
-// etc... TODO
-
-// Messages configurations
-#define MAX_TIMEOUT_MS       5000
+#define MAX_TIMEOUT_MS 5000
 #define DEFAULT_TIMEOUT_MS 2000
 #define RESET_TIMEOUT_ON_PROGRESS 1
 
+typedef enum {
+    MCP_RPC_KIND_INVALID = 0,
+    MCP_RPC_KIND_REQUEST,
+    MCP_RPC_KIND_NOTIFICATION
+} mcp_rpc_kind;
+
+typedef enum {
+    MCP_RPC_ID_NONE = 0,
+    MCP_RPC_ID_NUMBER,
+    MCP_RPC_ID_STRING
+} mcp_rpc_id_type;
 
 typedef struct {
-    long int id;  // At the moment only long integer IDs, but could be extended to string. NOT NULL
-    char* method;
-    char* params; // JSON string representing parameters. COULD be array or object. NULL if no params
+    mcp_rpc_id_type type;
+    long number;
+    mcp_json_slice string;
+} mcp_rpc_id;
+
+typedef struct {
+    long id;
+    int has_id;
+    mcp_rpc_id rpc_id;
+    mcp_json_slice method;
+    mcp_json_slice params_json;
 } mcp_request;
 
-typedef struct  {
-    long int id;  // Must match the request ID
-    char* result; // JSON string representing the result. Can be NULL
-    char* _meta; 
-} mcp_result_response;
-
-typedef  struct {
-    long int id; // Must match the request ID
-    int error_code; // mandatory 
-    char* message;  // mandatory
-    char* error_data;  // CAN be NULL
-} mpc_error_response;
-
 typedef struct {
-    char* method;
-    char* params; // JSON string representing parameters. COULD be array or object. NULL if no params
+    mcp_json_slice method;
+    mcp_json_slice params_json;
 } mcp_notification;
 
-#endif
+typedef struct {
+    long id;
+    const char *result_json;
+} mcp_result_response;
+
+typedef struct {
+    long id;
+    int has_id;
+    int code;
+    const char *message;
+    const char *data_json;
+} mcp_error_response;
+
+typedef struct {
+    mcp_rpc_kind kind;
+    mcp_request request;
+    mcp_notification notification;
+} mcp_rpc_message;
+
+int mcp_rpc_decode(const char *json, mcp_rpc_message *out);
+int mcp_rpc_recover_id(const char *json, mcp_rpc_id *out);
+int mcp_rpc_write_result_id(char *out, size_t cap, const mcp_rpc_id *id, const char *result_json);
+int mcp_rpc_write_result(char *out, size_t cap, long id, const char *result_json);
+int mcp_rpc_write_error_id(char *out, size_t cap, const mcp_rpc_id *id, int code, const char *message, const char *data_json);
+int mcp_rpc_write_error(char *out, size_t cap, int has_id, long id, int code, const char *message, const char *data_json);
