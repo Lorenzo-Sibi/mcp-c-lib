@@ -8,7 +8,7 @@ static int test_ping_round_trip(void) {
     char msg[256] = {0};
 
     stdio_child ch = mcp_spawn_server(NULL);
-    mcp_Client* client = mcp_client_create("stdio");
+    mcp_client* client = mcp_client_create("stdio");
     if (!client) {
         fprintf(stderr, "client allocation failed\n");
         return 1;

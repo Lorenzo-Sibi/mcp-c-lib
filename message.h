@@ -31,24 +31,24 @@ typedef struct {
     long int id;  // At the moment only long integer IDs, but could be extended to string. NOT NULL
     char* method;
     char* params; // JSON string representing parameters. COULD be array or object. NULL if no params
-} Request;
+} mcp_request;
 
 typedef struct  {
     long int id;  // Must match the request ID
     char* result; // JSON string representing the result. Can be NULL
     char* _meta; 
-} ResultResponse;
+} mcp_result_response;
 
 typedef  struct {
     long int id; // Must match the request ID
     int error_code; // mandatory 
     char* message;  // mandatory
     char* error_data;  // CAN be NULL
-} ErrorResponse;
+} mpc_error_response;
 
 typedef struct {
     char* method;
     char* params; // JSON string representing parameters. COULD be array or object. NULL if no params
-} Notification;
+} mcp_notification;
 
 #endif

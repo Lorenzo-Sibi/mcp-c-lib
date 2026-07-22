@@ -25,16 +25,16 @@ typedef struct {
   const char* mechanism;  // "stdio", "tcp"
   unsigned char owner;
 
-  int in_fd;     // file descriptor for reading
-  int out_fd;        // file descriptor for writing
-  unsigned owns_in  : 1;  // if set, close in_fd on transport close
-  unsigned owns_out : 1;  // if set, close out_fd on transport close
+  int in_fd;     		// file descriptor for reading
+  int out_fd;        		// file descriptor for writing
+  unsigned owns_in  : 1;  	// if set, close in_fd on transport close
+  unsigned owns_out : 1;  	// if set, close out_fd on transport close
 
   char*  rx_buf;
   size_t rx_len;
   size_t rx_cap;
 
-  void* impl;             // transport-specific data (e.g. TCP socket)
+  void* impl;             	// transport-specific data (e.g. TCP socket)
 } mcp_transport;
 
 

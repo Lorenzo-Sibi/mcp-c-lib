@@ -1,68 +1,11 @@
-// Author: Lorenzo Sibi
-
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
-
 #include "mcp.h"
 
-/* Client base APIs Implementation */
-
-mcp_Client* mcp_client_create(char* transport_str) {
-    mcp_Client* c = (mcp_Client*)malloc(sizeof(mcp_Client));
-    mcp_transport *transport = { 0 };
-    if (strncmp(transport_str, STDIO_TRANS, 5) == 0) {
-        transport = create_client_transport_stdio();
-    } else if (strncmp(transport_str, HTTP_TRANS, 4) == 0) {
-        // transport = create_client_transport_http();
-    }
-    c->transport = transport;
-    c->next_msg_id = 1;
-    return c;
-}
-
-void mcp_client_destroy(mcp_Client* c) {
-    if(!c) return;
-    c->transport->vtbl->close(c->transport);
-    free(c->transport);
-    free(c);
-}
-
-int mcp_client_send(mcp_Client* c, const char* method, const char* params_json) {
-    if(!c || !method) return -1; // TODO: error handling
-    char buffer[1024];
-    char* content;
-    if (!params_json) content = "{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"%s\"}\n";
-    else content = "{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"%s\",\"params\":%s}\n";
-    
-    int n = snprintf(buffer, sizeof(buffer), content, c->next_msg_id++, method, params_json);
-    
-    if(n > 0 && (size_t)n < sizeof(buffer)) {
-        int result = c->transport->vtbl->send(c->transport, buffer, (size_t)n, 5000);
-        fprintf(stderr, "[C] Sending(%d bytes): %s", result, buffer);
-        return result;
-    }
-    return -1;
-}
-
-int mcp_client_recv(mcp_Client *c, char *out, size_t cap, int timeout_ms) {
-    if(!c || !out || cap == 0) return MCP_ERROR; // TODO: error handling
-    int result = c->transport->vtbl->recv_line(c->transport, out, cap, timeout_ms);
-    if(result == MCP_ERROR) {
-        perror("client recv");
-        return result;
-    }
-    fprintf(stderr, "[C] Received (%d bytes): %s", result, out);
-    if(result == 0) fprintf(stderr, "\n");
-    return result;
-}
 
 /* Server base APIs Implementation */
 
-mcp_Server* mcp_server_create(char *transport_str) {
-    mcp_Server* s = (mcp_Server*)malloc(sizeof(mcp_Server)); // TODO: malloc error handling
+
+mcp_server* mcp_server_create(char *transport_str) {
+    mcp_server* s = (mcp_server*)malloc(sizeof(mcp_server)); // TODO: malloc error handling
     mcp_transport *transport = NULL;
     if (strncmp(transport_str, STDIO_TRANS, 5) == 0) {
         transport = create_server_transport_stdio();
@@ -74,14 +17,14 @@ mcp_Server* mcp_server_create(char *transport_str) {
     return s;
 }
 
-void mcp_server_destroy(mcp_Server *s) {
+void mcp_server_destroy(mcp_server *s) {
     if(!s) return;
     s->transport->vtbl->close(s->transport);
     free(s->transport);
     free(s);
 }
 
-int mcp_server_recv(mcp_Server *s, char *out, size_t cap, int timeout_ms) {
+int mcp_server_recv(mcp_server *s, char *out, size_t cap, int timeout_ms) {
     if(!s || !out || cap == 0) return MCP_ERROR;
     int result = s->transport->vtbl->recv_line(s->transport, out, cap, timeout_ms);
     if(result == MCP_ERROR) {
@@ -93,7 +36,7 @@ int mcp_server_recv(mcp_Server *s, char *out, size_t cap, int timeout_ms) {
     return result;
 }
 
-int mcp_server_send(mcp_Server *s, const char *method, const char *params_json) {
+int mcp_server_send(mcp_server *s, const char *method, const char *params_json) {
     if(!s || !method) return -1;
     char buffer[1024];
     char* content;
@@ -110,7 +53,7 @@ int mcp_server_send(mcp_Server *s, const char *method, const char *params_json) 
     return -1;
 }
 
-void mcp_server_run(mcp_Server *s) {
+void mcp_server_run(mcp_server *s) {
     s->transport->vtbl->open(s->transport, NULL);
     int res = 1;
 
@@ -124,7 +67,7 @@ void mcp_server_run(mcp_Server *s) {
 
 stdio_child mcp_spawn_server(const char *server_exe) {
     (void)server_exe;
-    mcp_Server* server; // TODO: remove when implemented execl
+    mcp_server* server; // TODO: remove when implemented execl
     int c2s[2]; // Client -> Server  Pipe fd
     int s2c[2]; // Server -> Client  Pipe fd
     if (pipe(c2s) != 0 || pipe(s2c) != 0) {
@@ -164,4 +107,9 @@ stdio_child mcp_spawn_server(const char *server_exe) {
     };
 
     return ch;
+}
+
+
+int main() {
+    return 0;
 }
