@@ -1,0 +1,41 @@
+name: C99 build and tests
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            cc: gcc
+          - os: macos-latest
+            cc: clang
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      CC: ${{ matrix.cc }}
+      CFLAGS: -O2 -Werror
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the portable archive before building stdio
+        run: |
+          make -j2 core
+          test ! -e bin/libmcp.a
+          nm -u bin/libmcp_core.a > bin/core-symbols.txt
+          if grep -E '(^|[[:space:]])_?(fork|pipe|execl|dup2|read|write|poll|close|fcntl|waitpid|perror|fprintf)$' bin/core-symbols.txt; then
+            exit 1
+          fi
+      - run: make -j2 all
+      - run: make test
+      - run: make test-no-heap
+      - run: make -j2 sanitize
+      - run: make footprint
+      - name: Test the embedded profile with its default flags
+        run: env -u CFLAGS make -j2 PROFILE=embedded test
