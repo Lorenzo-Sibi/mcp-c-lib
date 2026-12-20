@@ -1,21 +1,21 @@
 // Author: Lorenzo Sibi
 
-#pragma once
+#ifndef MCP_STATUS_H
+#define MCP_STATUS_H
+
+#include "mcp_config.h"
 
 #define MCP_EOF 0
 #define MCP_ERROR -1
 #define MCP_TIMEOUT -2
-
-#define MCP_MAX_MESSAGE_BYTES 8192
-#define MCP_MAX_RESPONSE_BYTES 8192
-#define MCP_MAX_TOOLS 16
-#define MCP_DEFAULT_TIMEOUT_MS 5000
+#define MCP_FRAME_REJECTED -3
 
 #define MCP_RPC_PARSE_ERROR      -32700
 #define MCP_RPC_INVALID_REQUEST  -32600
 #define MCP_RPC_METHOD_NOT_FOUND -32601
 #define MCP_RPC_INVALID_PARAMS   -32602
 #define MCP_RPC_INTERNAL_ERROR   -32603
+#define MCP_RPC_UNSUPPORTED_PROTOCOL_VERSION -32022
 
 /*
 typedef enum {
@@ -33,3 +33,5 @@ typedef enum {
 const char* mcp_status_str(mcp_status_t s);
 int mcp_status_to_rpc(mcp_status_t s); negative JSON-RPC code 
 */
+
+#endif

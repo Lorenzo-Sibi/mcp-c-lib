@@ -6,7 +6,6 @@
 
 #include "status.h"
 
-#define MCP_RPC_TOKEN_CAP 128
 
 static int parse_long_token(const char *json, jsmntok_t token, long *out)
 {

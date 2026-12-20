@@ -30,11 +30,13 @@ server.o: server.c server.h transport.h rpc.h status.h
 client.o: client.c mcp.h transport.h status.h
 	$(CC) $(CFLAGS) -c client.c -o $@
 
-json.o: json.c json.h third_party/jsmn/jsmn.h
+json.o: json.c json.h json_internal.h mcp_config.h third_party/jsmn/jsmn.h
 	$(CC) $(CFLAGS) -c json.c -o $@
 
 rpc.o: rpc.c rpc.h json.h status.h
 	$(CC) $(CFLAGS) -c rpc.c -o $@
+
+$(LIB_OBJS): mcp_config.h
 
 $(LIB_STATIC): $(LIB_OBJS) | $(BINDIR)
 	$(AR) rcs $@ $^

@@ -58,6 +58,10 @@ static int test_extract_raw_object_slice(void)
 
 static int test_escape_string_quotes_and_backslash(void)
 {
+    char control[7];
+    if (assert_true(mcp_json_escape_string(control, sizeof(control), "\001") == 6 &&
+                    !strcmp(control, "\\u0001"), "expected escaped control byte")) return 1;
+    if (assert_true(mcp_json_escape_string(control, 6, "\001") < 0, "expected capacity check")) return 1;
     char out[64];
     int n = mcp_json_escape_string(out, sizeof(out), "a\"b\\c");
     if (assert_true(n > 0, "expected string escaping to succeed")) return 1;
@@ -71,6 +75,8 @@ static int test_escape_string_quotes_and_backslash(void)
 static int test_reject_malformed_json(void)
 {
     jsmntok_t tokens[8];
+    if (assert_true(mcp_json_parse("{}{}", tokens, 8) < 0, "expected a single root")) return 1;
+    if (assert_true(mcp_json_parse("{\"_meta\":}", tokens, 8) < 0, "expected a metadata value")) return 1;
     int count = mcp_json_parse("{\"jsonrpc\":\"2.0\"", tokens, 8);
     return assert_true(count < 0, "expected malformed JSON to fail");
 }
