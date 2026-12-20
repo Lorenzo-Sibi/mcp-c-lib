@@ -54,8 +54,3 @@ int mcp_client_recv(mcp_client *c, char *out, size_t cap, int timeout_ms) {
     if(result == 0) fprintf(stderr, "\n");
     return result;
 }
-
-
-int main() {
-    return 0;
-}
