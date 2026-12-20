@@ -1,4 +1,4 @@
-.PHONY: test test-core check-opaque sanitize footprint
+.PHONY: test test-core check-opaque test-no-heap sanitize footprint
 
 test-core: $(CORE_TESTS) | check-opaque
 test: $(TESTS) | check-opaque
@@ -23,6 +23,15 @@ check-opaque: tests/opaque_server_compile_fail.c
 	@if $(COMPILE) -fsyntax-only $< 2>/dev/null; then \
 		echo "expected mcp_server to be an incomplete type" >&2; exit 1; \
 	fi
+
+NM ?= nm
+HEAP_SYMBOLS = (^|[[:space:]])_?(malloc|calloc|realloc|free)$$
+test-no-heap: $(BIN_DIR)/memory_test
+	@$(NM) -u $(NO_HEAP_OBJS) > $(BIN_DIR)/static-core-symbols.txt
+	@if grep -E '$(HEAP_SYMBOLS)' $(BIN_DIR)/static-core-symbols.txt; then \
+		echo "unexpected heap reference in static core" >&2; exit 1; \
+	fi
+	@$<
 
 SANITIZERS = -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
 sanitize:

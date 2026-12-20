@@ -26,7 +26,7 @@ CORE_LIB = $(BIN_DIR)/libmcp_core.a
 LIB = $(BIN_DIR)/libmcp.a
 
 EXAMPLES = $(addprefix $(BIN_DIR)/,memory_demo stdio_demo echo_server)
-CORE_TESTS = $(addprefix $(BIN_DIR)/,json_test server_dispatch_test core_test)
+CORE_TESTS = $(addprefix $(BIN_DIR)/,json_test server_dispatch_test core_test memory_test)
 TESTS = $(CORE_TESTS) $(BIN_DIR)/test_mcp $(BIN_DIR)/e2e_stdio_test
 
 .PHONY: all core lib clean
@@ -54,6 +54,7 @@ $(BIN_DIR)/echo_server: examples/echo_server.c $(LIB)
 $(BIN_DIR)/json_test:            tests/json_test.c $(CORE_LIB)
 $(BIN_DIR)/server_dispatch_test: tests/server_dispatch_test.c $(CORE_LIB)
 $(BIN_DIR)/core_test:            tests/core_test.c $(CORE_LIB)
+$(BIN_DIR)/memory_test:          tests/memory_test.c $(NO_HEAP_OBJS)
 $(BIN_DIR)/test_mcp:             tests/stdio_test.c $(LIB)
 $(BIN_DIR)/e2e_stdio_test:       tests/e2e_stdio_test.c $(LIB) | $(BIN_DIR)/echo_server
 
