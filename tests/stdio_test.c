@@ -1,5 +1,6 @@
 #include "mcp.h"
 
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/wait.h>
@@ -87,7 +88,63 @@ cleanup_client:
     return rc;
 }
 
+#define CHECK(expr) do { \
+    if (!(expr)) { fprintf(stderr, "failed at line %d: %s\n", __LINE__, #expr); return 1; } \
+} while (0)
+
+static int test_stdio_frames(void)
+{
+    int pipe_fds[2];
+    CHECK(pipe(pipe_fds) == 0);
+    int input = pipe_fds[0], output = pipe_fds[1];
+    int original = fcntl(input, F_GETFL);
+    CHECK(original >= 0);
+    mcp_client *client = mcp_client_create(MCP_TRANSPORT_STDIO);
+    CHECK(client);
+    mcp_transport *t = client->transport;
+    CHECK(t->vtbl == mcp_stdio_get_transport_vtbl());
+    mcp_stdio_bind_fds(t, input, output, 0, 0);
+    CHECK(t->vtbl->open(t, NULL) == 0);
+
+    char line[32];
+    CHECK(write(output, "abc", 3) == 3);
+    CHECK(mcp_client_recv(client, line, sizeof(line), 0) == MCP_TIMEOUT);
+    CHECK(write(output, "\ndef\n", 5) == 5);
+    CHECK(mcp_client_recv(client, line, 4, 100) == MCP_FRAME_REJECTED);
+    CHECK(mcp_client_recv(client, line, sizeof(line), 100) == 4);
+    CHECK(strcmp(line, "def\n") == 0);
+
+    /* Never pass the tail of an oversized frame to the next decode. */
+    char chunk[256];
+    memset(chunk, 'a', sizeof(chunk));
+    for (size_t i = 0; i < MCP_MAX_RESPONSE_BYTES; i += sizeof(chunk)) {
+        size_t count = MCP_MAX_RESPONSE_BYTES - i;
+        if (count > sizeof(chunk)) count = sizeof(chunk);
+        CHECK(write(output, chunk, count) == (ssize_t)count);
+        CHECK(mcp_client_recv(client, line, sizeof(line), 0) == MCP_TIMEOUT);
+    }
+    CHECK(write(output, "x", 1) == 1);
+    CHECK(mcp_client_recv(client, line, sizeof(line), 0) == MCP_TIMEOUT);
+    CHECK(write(output, "\nok\n", 4) == 4);
+    CHECK(mcp_client_recv(client, line, sizeof(line), 100) == MCP_FRAME_REJECTED);
+    CHECK(mcp_client_recv(client, line, sizeof(line), 100) == 3);
+    CHECK(strcmp(line, "ok\n") == 0);
+    CHECK(write(output, "ab\0cd\n", 6) == 6);
+    CHECK(mcp_client_recv(client, line, sizeof(line), 100) == MCP_FRAME_REJECTED);
+    CHECK(write(output, "ok\n", 3) == 3);
+    CHECK(mcp_client_recv(client, line, 4, 100) == 3);
+    CHECK(strcmp(line, "ok\n") == 0);
+
+    mcp_client_destroy(client);
+    CHECK(fcntl(input, F_GETFL) == original);
+    CHECK(write(output, "a", 1) == 1);
+    close(input);
+    close(output);
+    return 0;
+}
+
 int main(void) {
+    if (test_stdio_frames()) return 1;
     if (test_ping_round_trip() != 0) {
         fprintf(stderr, "test_ping_round_trip failed\n");
         return 1;

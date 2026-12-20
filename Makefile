@@ -3,7 +3,7 @@ CFLAGS = -Wall -Wextra -O2 -I.
 AR = ar
 
 BINDIR = bin
-LIB_OBJS = transport.o json.o rpc.o server.o client.o
+LIB_OBJS = transport.o spawn.o json.o rpc.o server.o client.o
 LIB_STATIC = $(BINDIR)/libmcp.a
 EXAMPLE_BIN = $(BINDIR)/stdio_demo
 ECHO_EXAMPLE_BIN = $(BINDIR)/echo_server
@@ -21,7 +21,10 @@ all: $(LIB_STATIC) $(EXAMPLE_BIN) $(ECHO_EXAMPLE_BIN) $(TEST_BINS)
 $(BINDIR):
 	mkdir -p $(BINDIR)
 
-transport.o: transport.c transport.h status.h
+spawn.o: spawn.c mcp.h mcp_stdio.h server.h
+	$(CC) $(CFLAGS) -c spawn.c -o $@
+
+transport.o: transport.c transport.h mcp_stdio.h mcp_stdio_internal.h status.h
 	$(CC) $(CFLAGS) -c transport.c -o $@
 
 server.o: server.c server.h transport.h rpc.h status.h

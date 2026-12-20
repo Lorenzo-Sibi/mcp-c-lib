@@ -4,7 +4,7 @@
 
 #include <stddef.h>
 
-#include "transport.h"
+#include "mcp_stdio.h"
 #include "rpc.h"
 
 typedef enum {
@@ -44,5 +44,3 @@ mcp_server_state mcp_server_get_state(const mcp_server *server);
 int mcp_server_handle_message(mcp_server *server, const char *line, char *out, size_t out_cap);
 
 int mcp_server_add_tool(mcp_server *server, const char *name, const char *description, const char *input_schema_json, mcp_tool_fn callback, void *userdata);
-
-mcp_stdio_child mcp_stdio_spawn_server(const char *server_exe); // sdtio helper function for launching server as subprocess

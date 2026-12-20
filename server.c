@@ -4,8 +4,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 #include "status.h"
 
@@ -343,52 +341,6 @@ int mcp_server_handle_message(mcp_server *server, const char *line, char *out, s
 
     return write_server_error(out, out_cap, req, MCP_RPC_METHOD_NOT_FOUND, "Method not found");
 }
-
-mcp_stdio_child mcp_stdio_spawn_server(const char *server_exe) {
-    (void)server_exe;
-    mcp_server* server; // TODO: remove when implemented execl
-    int c2s[2]; // Client -> Server  Pipe fd
-    int s2c[2]; // Server -> Client  Pipe fd
-    if (pipe(c2s) != 0 || pipe(s2c) != 0) {
-        perror("pipe");
-        exit(EXIT_FAILURE);
-    }
-
-    pid_t pid = fork();
-    if (pid < 0) {
-        perror("fork"); 
-        exit(EXIT_FAILURE);
-    }
-    
-    if (pid == 0) { // child (Server)
-        if (!(server = mcp_server_create("stdio"))) { // TODO: move this into the execl
-            fprintf(stderr, "Error. Unable to create the server.");
-            exit(1);
-        }
-        
-        dup2(c2s[0], STDIN_FILENO);
-        dup2(s2c[1], STDOUT_FILENO);
-
-        close(c2s[0]); close(c2s[1]);
-        close(s2c[0]); close(s2c[1]);
-        
-        int rc = mcp_server_run(server); // TODO: should be changed with an execl ...
-        mcp_server_destroy(server);
-        _exit(rc == 0 ? 0 : 1);
-    }
-
-    close(c2s[0]);
-    close(s2c[1]);
-    
-    mcp_stdio_child ch = {
-        .to_child_w = c2s[1],
-        .from_child_r = s2c[0],
-        .pid = pid,
-    };
-
-    return ch;
-}
-
 
 int mcp_server_add_tool(mcp_server *server, const char *name, const char *description, const char *input_schema_json, mcp_tool_fn callback, void *userdata) {
     if (!server || !name || !callback) return MCP_ERROR;
