@@ -7,8 +7,8 @@
 mcp_client* mcp_client_create(char* transport_str) {
     mcp_client* c = (mcp_client*)malloc(sizeof(mcp_client));
     mcp_transport *transport = { 0 };
-    if (strncmp(transport_str, STDIO_TRANS, 5) == 0) {
-        transport = create_client_transport_stdio();
+    if (strncmp(transport_str, MCP_TRANSPORT_STDIO, 5) == 0) {
+        transport = mcp_stdio_create_client_transport();
     } else if (strncmp(transport_str, HTTP_TRANS, 4) == 0) {
         // transport = create_client_transport_http();
     }

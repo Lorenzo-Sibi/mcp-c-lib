@@ -16,7 +16,7 @@ typedef struct {
 } mcp_json_slice;
 
 int mcp_json_parse(const char *json, jsmntok_t *tokens, unsigned int token_cap);
-int mcp_json_obj_get(const char *json, const jsmntok_t *tokens, int object_index, const char *key);
-int mcp_json_slice_eq(const char *json, jsmntok_t token, const char *value);
-mcp_json_slice mcp_json_slice_from_token(const char *json, jsmntok_t token);
+int mcp_json_get_member(const char *json, const jsmntok_t *tokens, int object_index, const char *key);
+int mcp_json_match_token(const char *json, jsmntok_t token, const char *value);
+mcp_json_slice mcp_json_get_slice(const char *json, jsmntok_t token);
 int mcp_json_escape_string(char *out, size_t cap, const char *input);

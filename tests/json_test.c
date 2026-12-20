@@ -1,5 +1,5 @@
 #include "json.h"
-#include "message.h"
+#include "rpc.h"
 #include "status.h"
 
 #include <stdio.h>
@@ -35,7 +35,7 @@ static int test_find_top_level_field(void)
     int count = mcp_json_parse(json, tokens, 32);
     if (assert_true(count > 0, "expected valid JSON to parse")) return 1;
 
-    int params = mcp_json_obj_get(json, tokens, 0, "params");
+    int params = mcp_json_get_member(json, tokens, 0, "params");
     if (assert_true(params > 0, "expected params field to be found")) return 1;
     if (assert_true(tokens[params].type == JSMN_OBJECT, "expected params to be an object")) return 1;
 
@@ -49,10 +49,10 @@ static int test_extract_raw_object_slice(void)
     int count = mcp_json_parse(json, tokens, 32);
     if (assert_true(count > 0, "expected valid JSON to parse")) return 1;
 
-    int params = mcp_json_obj_get(json, tokens, 0, "params");
+    int params = mcp_json_get_member(json, tokens, 0, "params");
     if (assert_true(params > 0, "expected params field to be found")) return 1;
 
-    mcp_json_slice slice = mcp_json_slice_from_token(json, tokens[params]);
+    mcp_json_slice slice = mcp_json_get_slice(json, tokens[params]);
     return assert_slice_eq(slice, "{\"text\":\"hello\"}", "expected raw params object slice");
 }
 
@@ -138,7 +138,7 @@ static int test_write_result_response_with_string_id(void)
     id.string.ptr = "req-7";
     id.string.len = strlen("req-7");
 
-    int n = mcp_rpc_write_result_id(out, sizeof(out), &id, "{}");
+    int n = mcp_rpc_write_result_with_id(out, sizeof(out), &id, "{}");
     if (assert_true(n > 0, "expected string id result write to succeed")) return 1;
     if (strcmp(out, "{\"jsonrpc\":\"2.0\",\"id\":\"req-7\",\"result\":{}}") != 0) {
         fprintf(stderr, "unexpected string id result response: %s\n", out);

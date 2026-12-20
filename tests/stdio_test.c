@@ -13,14 +13,14 @@ static int test_ping_round_trip(void) {
     int rc = 0;
     char msg[1024] = {0};
 
-    stdio_child ch = mcp_spawn_server(NULL);
+    mcp_stdio_child ch = mcp_stdio_spawn_server(NULL);
     mcp_client* client = mcp_client_create("stdio");
     if (!client) {
         fprintf(stderr, "client allocation failed\n");
         return 1;
     }
 
-    mcp_transport_stdio_bind_fds(client->transport, ch.from_chlid_r, ch.to_child_w, 1, 1);
+    mcp_stdio_bind_fds(client->transport, ch.from_child_r, ch.to_child_w, 1, 1);
     if (client->transport->vtbl->open(client->transport, NULL) != 0) {
         fprintf(stderr, "transport open failed\n");
         rc = 1;

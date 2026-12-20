@@ -34,12 +34,12 @@ static int echo_tool(const mcp_request *req,
         return write_tool_error(result_json, result_cap, "invalid arguments");
     }
 
-    int text_index = mcp_json_obj_get(arguments_json, tokens, 0, "text");
+    int text_index = mcp_json_get_member(arguments_json, tokens, 0, "text");
     if (text_index < 0 || tokens[text_index].type != JSMN_STRING) {
         return write_tool_error(result_json, result_cap, "missing text");
     }
 
-    mcp_json_slice text = mcp_json_slice_from_token(arguments_json, tokens[text_index]);
+    mcp_json_slice text = mcp_json_get_slice(arguments_json, tokens[text_index]);
     char raw[512];
     char escaped[1024];
     if (!text.ptr || text.len >= sizeof(raw)) {

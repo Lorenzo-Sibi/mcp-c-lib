@@ -34,7 +34,7 @@ struct mcp_server {
 
 
 mcp_server* mcp_server_create(const char *transport_str) {
-    if (strncmp(transport_str, STDIO_TRANS, 5) == 0) {
+    if (strncmp(transport_str, MCP_TRANSPORT_STDIO, 5) == 0) {
         return mcp_server_create_stdio("mcp-c-lib", "0.1.0");
     }
     return NULL;
@@ -47,7 +47,7 @@ mcp_server* mcp_server_create_stdio(const char *name, const char *version) {
         return NULL;
     }
 
-    mcp_transport *transport = create_server_transport_stdio();
+    mcp_transport *transport = mcp_stdio_create_server_transport();
     if (!transport) {
         free(s);
         return NULL;
@@ -124,7 +124,7 @@ int mcp_server_run(mcp_server *server) {
     return 0;
 }
 
-mcp_server_state mcp_server_state_get(const mcp_server *server) {
+mcp_server_state mcp_server_get_state(const mcp_server *server) {
     if (!server) return MCP_SERVER_CLOSING;
     return server->state;
 }
@@ -135,7 +135,7 @@ static int slice_eq(mcp_json_slice slice, const char *literal) {
 }
 
 static int write_server_error(char *out, size_t out_cap, const mcp_request *req, int code, const char *message) {
-    return mcp_rpc_write_error_id(out, out_cap, req ? &req->rpc_id : NULL, code, message, NULL);
+    return mcp_rpc_write_error_with_id(out, out_cap, req ? &req->rpc_id : NULL, code, message, NULL);
 }
 
 static int appendf(char *out, size_t cap, size_t *used, const char *fmt, ...) {
@@ -212,7 +212,7 @@ static int write_tools_list(mcp_server *server, const mcp_request *req, char *ou
         return write_server_error(out, out_cap, req, MCP_RPC_INTERNAL_ERROR, "tools/list response too large");
     }
 
-    return mcp_rpc_write_result_id(out, out_cap, &req->rpc_id, result);
+    return mcp_rpc_write_result_with_id(out, out_cap, &req->rpc_id, result);
 }
 
 static int write_tool_call(mcp_server *server, const mcp_request *req, char *out, size_t out_cap) {
@@ -230,21 +230,21 @@ static int write_tool_call(mcp_server *server, const mcp_request *req, char *out
         return write_server_error(out, out_cap, req, MCP_RPC_INVALID_PARAMS, "Invalid params");
     }
 
-    int name_index = mcp_json_obj_get(params, tokens, 0, "name");
+    int name_index = mcp_json_get_member(params, tokens, 0, "name");
     if (name_index < 0 || tokens[name_index].type != JSMN_STRING) {
         return write_server_error(out, out_cap, req, MCP_RPC_INVALID_PARAMS, "Missing tool name");
     }
 
-    mcp_json_slice name = mcp_json_slice_from_token(params, tokens[name_index]);
+    mcp_json_slice name = mcp_json_get_slice(params, tokens[name_index]);
     int tool_index = find_tool(server, name);
     if (tool_index < 0) {
         return write_server_error(out, out_cap, req, MCP_RPC_INVALID_PARAMS, "Unknown tool");
     }
 
-    int arguments_index = mcp_json_obj_get(params, tokens, 0, "arguments");
+    int arguments_index = mcp_json_get_member(params, tokens, 0, "arguments");
     if (arguments_index >= 0) {
         if (tokens[arguments_index].type != JSMN_OBJECT ||
-            copy_slice(arguments, sizeof(arguments), mcp_json_slice_from_token(params, tokens[arguments_index])) != 0) {
+            copy_slice(arguments, sizeof(arguments), mcp_json_get_slice(params, tokens[arguments_index])) != 0) {
             return write_server_error(out, out_cap, req, MCP_RPC_INVALID_PARAMS, "Invalid tool arguments");
         }
     } else {
@@ -259,7 +259,7 @@ static int write_tool_call(mcp_server *server, const mcp_request *req, char *out
                  "{\"content\":[{\"type\":\"text\",\"text\":\"tool failed\"}],\"isError\":true}");
     }
 
-    return mcp_rpc_write_result_id(out, out_cap, &req->rpc_id, result);
+    return mcp_rpc_write_result_with_id(out, out_cap, &req->rpc_id, result);
 }
 
 static int handle_initialize(mcp_server *server, const mcp_request *req, char *out, size_t out_cap) {
@@ -283,14 +283,14 @@ static int handle_initialize(mcp_server *server, const mcp_request *req, char *o
     }
 
     server->state = MCP_SERVER_INITIALIZING;
-    return mcp_rpc_write_result_id(out, out_cap, &req->rpc_id, result);
+    return mcp_rpc_write_result_with_id(out, out_cap, &req->rpc_id, result);
 }
 
 int mcp_server_handle_message(mcp_server *server, const char *line, char *out, size_t out_cap) {
     if (!server || !line || !out || out_cap == 0) return MCP_ERROR;
 
     if (is_batch_message(line)) {
-        return mcp_rpc_write_error_id(out,
+        return mcp_rpc_write_error_with_id(out,
                                       out_cap,
                                       NULL,
                                       MCP_RPC_INVALID_REQUEST,
@@ -307,7 +307,7 @@ int mcp_server_handle_message(mcp_server *server, const char *line, char *out, s
         if (mcp_rpc_recover_id(line, &recovered_id) == 0) {
             error_id = &recovered_id;
         }
-        return mcp_rpc_write_error_id(out, out_cap, error_id, rc, message, NULL);
+        return mcp_rpc_write_error_with_id(out, out_cap, error_id, rc, message, NULL);
     }
 
     if (msg.kind == MCP_RPC_KIND_NOTIFICATION) {
@@ -318,7 +318,7 @@ int mcp_server_handle_message(mcp_server *server, const char *line, char *out, s
     }
 
     if (msg.kind != MCP_RPC_KIND_REQUEST) {
-        return mcp_rpc_write_error_id(out, out_cap, NULL, MCP_RPC_INVALID_REQUEST, "Invalid Request", NULL);
+        return mcp_rpc_write_error_with_id(out, out_cap, NULL, MCP_RPC_INVALID_REQUEST, "Invalid Request", NULL);
     }
 
     const mcp_request *req = &msg.request;
@@ -326,7 +326,7 @@ int mcp_server_handle_message(mcp_server *server, const char *line, char *out, s
         return handle_initialize(server, req, out, out_cap);
     }
     if (slice_eq(req->method, MCP_METHOD_PING)) {
-        return mcp_rpc_write_result_id(out, out_cap, &req->rpc_id, "{}");
+        return mcp_rpc_write_result_with_id(out, out_cap, &req->rpc_id, "{}");
     }
     if (slice_eq(req->method, MCP_METHOD_TOOLS_LIST)) {
         if (server->state != MCP_SERVER_READY) {
@@ -344,7 +344,7 @@ int mcp_server_handle_message(mcp_server *server, const char *line, char *out, s
     return write_server_error(out, out_cap, req, MCP_RPC_METHOD_NOT_FOUND, "Method not found");
 }
 
-stdio_child mcp_spawn_server(const char *server_exe) {
+mcp_stdio_child mcp_stdio_spawn_server(const char *server_exe) {
     (void)server_exe;
     mcp_server* server; // TODO: remove when implemented execl
     int c2s[2]; // Client -> Server  Pipe fd
@@ -380,9 +380,9 @@ stdio_child mcp_spawn_server(const char *server_exe) {
     close(c2s[0]);
     close(s2c[1]);
     
-    stdio_child ch = {
+    mcp_stdio_child ch = {
         .to_child_w = c2s[1],
-        .from_chlid_r = s2c[0],
+        .from_child_r = s2c[0],
         .pid = pid,
     };
 

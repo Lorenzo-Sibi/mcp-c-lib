@@ -86,7 +86,7 @@ static int stdio_open(mcp_transport *t, const char *endpoint)
     (void)endpoint;
     if (!t) return MCP_ERROR;
 
-    t->mechanism = STDIO_TRANS;
+    t->mechanism = MCP_TRANSPORT_STDIO;
 
     if (t->in_fd < 0) t->in_fd = STDIN_FILENO;
     if (t->out_fd < 0) t->out_fd = STDOUT_FILENO;
@@ -185,12 +185,12 @@ static const mcp_transport_vtbl STDIO_VTBL = {
     .recv_line = stdio_recv_line,
 };
 
-const mcp_transport_vtbl *mcp_transport_stdio_vtbl(void)
+const mcp_transport_vtbl *mcp_stdio_get_transport_vtbl(void)
 {
     return &STDIO_VTBL;
 }
 
-void mcp_transport_stdio_bind_fds(mcp_transport *t,
+void mcp_stdio_bind_fds(mcp_transport *t,
                                   int in_fd,
                                   int out_fd,
                                   int owns_in,
@@ -211,7 +211,7 @@ static mcp_transport *alloc_stdio_transport(void)
         return NULL;
     }
 
-    t->vtbl = mcp_transport_stdio_vtbl();
+    t->vtbl = mcp_stdio_get_transport_vtbl();
     t->mechanism = "not-open";
     t->owner = 'U';
     t->in_fd = -1;
@@ -225,14 +225,14 @@ static mcp_transport *alloc_stdio_transport(void)
     return t;
 }
 
-mcp_transport *create_client_transport_stdio(void)
+mcp_transport *mcp_stdio_create_client_transport(void)
 {
     mcp_transport *t = alloc_stdio_transport();
     if (t) t->owner = 'C';
     return t;
 }
 
-mcp_transport *create_server_transport_stdio(void)
+mcp_transport *mcp_stdio_create_server_transport(void)
 {
     mcp_transport *t = alloc_stdio_transport();
     if (t) t->owner = 'S';

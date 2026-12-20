@@ -5,7 +5,7 @@
 #include <unistd.h>
 
 int main(void) {
-    stdio_child ch = mcp_spawn_server(NULL);
+    mcp_stdio_child ch = mcp_stdio_spawn_server(NULL);
 
     mcp_client* client = mcp_client_create("stdio");
     if (!client) {
@@ -15,7 +15,7 @@ int main(void) {
 
     char msg[256];
 
-    mcp_transport_stdio_bind_fds(client->transport, ch.from_chlid_r, ch.to_child_w, 1, 1);
+    mcp_stdio_bind_fds(client->transport, ch.from_child_r, ch.to_child_w, 1, 1);
     if (client->transport->vtbl->open(client->transport, NULL) != 0) {
         fprintf(stderr, "transport open failed\n");
         return 1;

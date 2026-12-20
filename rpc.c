@@ -1,4 +1,4 @@
-#include "message.h"
+#include "rpc.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -195,34 +195,34 @@ int mcp_rpc_decode(const char *json, mcp_rpc_message *out)
     if (count < 0) return MCP_RPC_PARSE_ERROR;
     if (count == 0 || tokens[0].type != JSMN_OBJECT) return MCP_RPC_INVALID_REQUEST;
 
-    int jsonrpc_index = mcp_json_obj_get(json, tokens, 0, "jsonrpc");
+    int jsonrpc_index = mcp_json_get_member(json, tokens, 0, "jsonrpc");
     if (jsonrpc_index < 0 ||
         tokens[jsonrpc_index].type != JSMN_STRING ||
-        !mcp_json_slice_eq(json, tokens[jsonrpc_index], "2.0")) {
+        !mcp_json_match_token(json, tokens[jsonrpc_index], "2.0")) {
         return MCP_RPC_INVALID_REQUEST;
     }
 
-    int method_index = mcp_json_obj_get(json, tokens, 0, "method");
+    int method_index = mcp_json_get_member(json, tokens, 0, "method");
     if (method_index < 0 || tokens[method_index].type != JSMN_STRING) {
         return MCP_RPC_INVALID_REQUEST;
     }
 
-    int params_index = mcp_json_obj_get(json, tokens, 0, "params");
+    int params_index = mcp_json_get_member(json, tokens, 0, "params");
     mcp_json_slice params = {0};
     if (params_index > 0) {
-        params = mcp_json_slice_from_token(json, tokens[params_index]);
+        params = mcp_json_get_slice(json, tokens[params_index]);
     }
 
-    int id_index = mcp_json_obj_get(json, tokens, 0, "id");
+    int id_index = mcp_json_get_member(json, tokens, 0, "id");
     if (id_index < 0) {
         out->kind = MCP_RPC_KIND_NOTIFICATION;
-        out->notification.method = mcp_json_slice_from_token(json, tokens[method_index]);
+        out->notification.method = mcp_json_get_slice(json, tokens[method_index]);
         out->notification.params_json = params;
         return 0;
     }
 
     if (tokens[id_index].type == JSMN_PRIMITIVE &&
-        mcp_json_slice_eq(json, tokens[id_index], "null")) {
+        mcp_json_match_token(json, tokens[id_index], "null")) {
         return MCP_RPC_INVALID_REQUEST;
     }
     if (tokens[id_index].type == JSMN_STRING) {
@@ -231,8 +231,8 @@ int mcp_rpc_decode(const char *json, mcp_rpc_message *out)
         out->request.has_id = 1;
         out->request.rpc_id.type = MCP_RPC_ID_STRING;
         out->request.rpc_id.number = 0;
-        out->request.rpc_id.string = mcp_json_slice_from_token(json, tokens[id_index]);
-        out->request.method = mcp_json_slice_from_token(json, tokens[method_index]);
+        out->request.rpc_id.string = mcp_json_get_slice(json, tokens[id_index]);
+        out->request.method = mcp_json_get_slice(json, tokens[method_index]);
         out->request.params_json = params;
         return 0;
     }
@@ -249,12 +249,12 @@ int mcp_rpc_decode(const char *json, mcp_rpc_message *out)
     out->request.id = id;
     out->request.has_id = 1;
     out->request.rpc_id = number_id(id);
-    out->request.method = mcp_json_slice_from_token(json, tokens[method_index]);
+    out->request.method = mcp_json_get_slice(json, tokens[method_index]);
     out->request.params_json = params;
     return 0;
 }
 
-int mcp_rpc_write_result_id(char *out, size_t cap, const mcp_rpc_id *id, const char *result_json)
+int mcp_rpc_write_result_with_id(char *out, size_t cap, const mcp_rpc_id *id, const char *result_json)
 {
     if (!out || cap == 0) return MCP_ERROR;
     if (!result_json) result_json = "{}";
@@ -275,10 +275,10 @@ int mcp_rpc_write_result_id(char *out, size_t cap, const mcp_rpc_id *id, const c
 int mcp_rpc_write_result(char *out, size_t cap, long id, const char *result_json)
 {
     mcp_rpc_id rpc_id = number_id(id);
-    return mcp_rpc_write_result_id(out, cap, &rpc_id, result_json);
+    return mcp_rpc_write_result_with_id(out, cap, &rpc_id, result_json);
 }
 
-int mcp_rpc_write_error_id(char *out,
+int mcp_rpc_write_error_with_id(char *out,
                            size_t cap,
                            const mcp_rpc_id *id,
                            int code,
@@ -327,5 +327,5 @@ int mcp_rpc_write_error(char *out,
                         const char *data_json)
 {
     mcp_rpc_id rpc_id = number_id(id);
-    return mcp_rpc_write_error_id(out, cap, has_id ? &rpc_id : NULL, code, message, data_json);
+    return mcp_rpc_write_error_with_id(out, cap, has_id ? &rpc_id : NULL, code, message, data_json);
 }

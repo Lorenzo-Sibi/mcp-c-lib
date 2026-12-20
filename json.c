@@ -42,7 +42,7 @@ int mcp_json_parse(const char *json, jsmntok_t *tokens, unsigned int token_cap) 
     return jsmn_parse(&parser, json, strlen(json), tokens, token_cap);
 }
 
-int mcp_json_obj_get(const char *json, const jsmntok_t *tokens, int object_index, const char *key) {
+int mcp_json_get_member(const char *json, const jsmntok_t *tokens, int object_index, const char *key) {
     if (!json || !tokens || !key || object_index < 0) return -1;
     if (tokens[object_index].type != JSMN_OBJECT) return -1;
 
@@ -52,7 +52,7 @@ int mcp_json_obj_get(const char *json, const jsmntok_t *tokens, int object_index
         int value_index = key_index + 1;
 
         if (tokens[key_index].type == JSMN_STRING &&
-            mcp_json_slice_eq(json, tokens[key_index], key)) {
+            mcp_json_match_token(json, tokens[key_index], key)) {
             return value_index;
         }
 
@@ -62,7 +62,7 @@ int mcp_json_obj_get(const char *json, const jsmntok_t *tokens, int object_index
     return -1;
 }
 
-int mcp_json_slice_eq(const char *json, jsmntok_t token, const char *value) {
+int mcp_json_match_token(const char *json, jsmntok_t token, const char *value) {
     if (!json || !value || !token_span_valid(token)) return 0;
 
     size_t token_len = (size_t)(token.end - token.start);
@@ -70,7 +70,7 @@ int mcp_json_slice_eq(const char *json, jsmntok_t token, const char *value) {
     return token_len == value_len && strncmp(json + token.start, value, value_len) == 0;
 }
 
-mcp_json_slice mcp_json_slice_from_token(const char *json, jsmntok_t token) {
+mcp_json_slice mcp_json_get_slice(const char *json, jsmntok_t token) {
     mcp_json_slice slice;
     slice.ptr = NULL;
     slice.len = 0;

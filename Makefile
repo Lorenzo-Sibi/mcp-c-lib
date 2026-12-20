@@ -3,7 +3,7 @@ CFLAGS = -Wall -Wextra -O2 -I.
 AR = ar
 
 BINDIR = bin
-LIB_OBJS = transport.o json.o message.o server.o client.o
+LIB_OBJS = transport.o json.o rpc.o server.o client.o
 LIB_STATIC = $(BINDIR)/libmcp.a
 EXAMPLE_BIN = $(BINDIR)/stdio_demo
 ECHO_EXAMPLE_BIN = $(BINDIR)/echo_server
@@ -24,7 +24,7 @@ $(BINDIR):
 transport.o: transport.c transport.h status.h
 	$(CC) $(CFLAGS) -c transport.c -o $@
 
-server.o: server.c server.h transport.h message.h status.h
+server.o: server.c server.h transport.h rpc.h status.h
 	$(CC) $(CFLAGS) -c server.c -o $@
 
 client.o: client.c mcp.h transport.h status.h
@@ -33,8 +33,8 @@ client.o: client.c mcp.h transport.h status.h
 json.o: json.c json.h third_party/jsmn/jsmn.h
 	$(CC) $(CFLAGS) -c json.c -o $@
 
-message.o: message.c message.h json.h status.h
-	$(CC) $(CFLAGS) -c message.c -o $@
+rpc.o: rpc.c rpc.h json.h status.h
+	$(CC) $(CFLAGS) -c rpc.c -o $@
 
 $(LIB_STATIC): $(LIB_OBJS) | $(BINDIR)
 	$(AR) rcs $@ $^
@@ -48,7 +48,7 @@ $(ECHO_EXAMPLE_BIN): examples/echo_server.c $(LIB_OBJS) | $(BINDIR)
 $(TEST_BIN): tests/stdio_test.c $(LIB_OBJS) | $(BINDIR)
 	$(CC) $(CFLAGS) -o $@ $^
 
-$(JSON_TEST_BIN): tests/json_test.c json.o message.o | $(BINDIR)
+$(JSON_TEST_BIN): tests/json_test.c json.o rpc.o | $(BINDIR)
 	$(CC) $(CFLAGS) -o $@ $^
 
 $(SERVER_TEST_BIN): tests/server_dispatch_test.c $(LIB_OBJS) | $(BINDIR)

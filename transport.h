@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <sys/types.h>
 
-#define STDIO_TRANS "stdio"
+#define MCP_TRANSPORT_STDIO "stdio"
 #define HTTP_TRANS  "http"
 
 typedef struct mcp_transport_vtbl mcp_transport_vtbl;
@@ -37,17 +37,17 @@ struct mcp_transport_vtbl {
 
 typedef struct {
     int to_child_w;
-    int from_chlid_r;
+    int from_child_r;
     pid_t pid;
-} stdio_child;
+} mcp_stdio_child;
 
-const mcp_transport_vtbl *mcp_transport_stdio_vtbl(void);
+const mcp_transport_vtbl *mcp_stdio_get_transport_vtbl(void);
 const mcp_transport_vtbl *mcp_transport_http_vtbl(void);
 const mcp_transport_vtbl *mcp_transport_tcp_vtbl(void);
 
-void mcp_transport_stdio_bind_fds(mcp_transport *t, int in_fd, int out_fd, int owns_in, int owns_out);
+void mcp_stdio_bind_fds(mcp_transport *t, int in_fd, int out_fd, int owns_in, int owns_out);
 
-mcp_transport *create_client_transport_stdio(void);
-mcp_transport *create_server_transport_stdio(void);
+mcp_transport *mcp_stdio_create_client_transport(void);
+mcp_transport *mcp_stdio_create_server_transport(void);
 mcp_transport *create_client_transport_http(void);
 mcp_transport *create_server_transport_http(void);

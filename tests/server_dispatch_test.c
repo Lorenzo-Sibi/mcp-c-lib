@@ -118,7 +118,7 @@ static int test_initialized_notification_moves_to_ready(void)
     if (assert_true(server != NULL, "expected server allocation")) return 1;
 
     int rc = initialize_server(server);
-    rc |= assert_true(mcp_server_state_get(server) == MCP_SERVER_READY, "expected ready server state");
+    rc |= assert_true(mcp_server_get_state(server) == MCP_SERVER_READY, "expected ready server state");
 
     mcp_server_destroy(server);
     return rc;
