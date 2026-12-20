@@ -1,6 +1,6 @@
 #include "json.h"
 #include "rpc.h"
-#include "status.h"
+#include "test_report.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -84,51 +84,51 @@ static int test_reject_malformed_json(void)
 static int test_decode_request_with_numeric_id(void)
 {
     mcp_rpc_message msg;
-    int rc = mcp_rpc_decode("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}", &msg);
+    int rc = mcp_rpc_decode("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/list\"}", &msg);
     if (assert_true(rc == 0, "expected request decode to succeed")) return 1;
     if (assert_true(msg.kind == MCP_RPC_KIND_REQUEST, "expected request kind")) return 1;
     if (assert_true(msg.request.has_id, "expected request id")) return 1;
     if (assert_true(msg.request.id == 7, "expected request id 7")) return 1;
-    if (assert_slice_eq(msg.request.method, "ping", "expected ping method")) return 1;
+    if (assert_slice_eq(msg.request.method, "tools/list", "expected tools/list method")) return 1;
     return 0;
 }
 
 static int test_decode_request_with_string_id(void)
 {
     mcp_rpc_message msg;
-    int rc = mcp_rpc_decode("{\"jsonrpc\":\"2.0\",\"id\":\"req-7\",\"method\":\"ping\"}", &msg);
+    int rc = mcp_rpc_decode("{\"jsonrpc\":\"2.0\",\"id\":\"req-7\",\"method\":\"tools/list\"}", &msg);
     if (assert_true(rc == 0, "expected string id request decode to succeed")) return 1;
     if (assert_true(msg.kind == MCP_RPC_KIND_REQUEST, "expected request kind")) return 1;
     if (assert_true(msg.request.has_id, "expected request id")) return 1;
     if (assert_true(msg.request.rpc_id.type == MCP_RPC_ID_STRING, "expected string id type")) return 1;
     if (assert_slice_eq(msg.request.rpc_id.string, "req-7", "expected string request id")) return 1;
-    if (assert_slice_eq(msg.request.method, "ping", "expected ping method")) return 1;
+    if (assert_slice_eq(msg.request.method, "tools/list", "expected tools/list method")) return 1;
     return 0;
 }
 
 static int test_decode_notification_without_id(void)
 {
     mcp_rpc_message msg;
-    int rc = mcp_rpc_decode("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", &msg);
+    int rc = mcp_rpc_decode("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\"}", &msg);
     if (assert_true(rc == 0, "expected notification decode to succeed")) return 1;
     if (assert_true(msg.kind == MCP_RPC_KIND_NOTIFICATION, "expected notification kind")) return 1;
-    if (assert_slice_eq(msg.notification.method, "notifications/initialized", "expected initialized notification")) return 1;
+    if (assert_slice_eq(msg.notification.method, "notifications/cancelled", "expected cancelled notification")) return 1;
     return 0;
 }
 
 static int test_reject_null_id_request(void)
 {
     mcp_rpc_message msg;
-    int rc = mcp_rpc_decode("{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"ping\"}", &msg);
+    int rc = mcp_rpc_decode("{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"tools/list\"}", &msg);
     return assert_true(rc == MCP_RPC_INVALID_REQUEST, "expected null id to be rejected");
 }
 
 static int test_write_result_response(void)
 {
     char out[128];
-    int n = mcp_rpc_write_result(out, sizeof(out), 7, "{}");
+    int n = mcp_rpc_write_result(out, sizeof(out), 7, NULL);
     if (assert_true(n > 0, "expected result write to succeed")) return 1;
-    if (strcmp(out, "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{}}") != 0) {
+    if (strcmp(out, "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"resultType\":\"complete\"}}") != 0) {
         fprintf(stderr, "unexpected result response: %s\n", out);
         return 1;
     }
@@ -144,9 +144,9 @@ static int test_write_result_response_with_string_id(void)
     id.string.ptr = "req-7";
     id.string.len = strlen("req-7");
 
-    int n = mcp_rpc_write_result_with_id(out, sizeof(out), &id, "{}");
+    int n = mcp_rpc_write_result_with_id(out, sizeof(out), &id, "{\"resultType\":\"complete\"}");
     if (assert_true(n > 0, "expected string id result write to succeed")) return 1;
-    if (strcmp(out, "{\"jsonrpc\":\"2.0\",\"id\":\"req-7\",\"result\":{}}") != 0) {
+    if (strcmp(out, "{\"jsonrpc\":\"2.0\",\"id\":\"req-7\",\"result\":{\"resultType\":\"complete\"}}") != 0) {
         fprintf(stderr, "unexpected string id result response: %s\n", out);
         return 1;
     }
@@ -158,8 +158,8 @@ static int test_write_error_without_id(void)
     char out[192];
     int n = mcp_rpc_write_error(out, sizeof(out), 0, 0, MCP_RPC_PARSE_ERROR, "Parse error", NULL);
     if (assert_true(n > 0, "expected error write to succeed")) return 1;
-    if (strstr(out, "\"id\":null") == NULL) {
-        fprintf(stderr, "expected null id in error response: %s\n", out);
+    if (strstr(out, "\"id\":") != NULL) {
+        fprintf(stderr, "expected omitted id in error response: %s\n", out);
         return 1;
     }
     if (strstr(out, "\"code\":-32700") == NULL) {
@@ -183,7 +183,7 @@ static int test_write_error_rejects_tiny_buffer(void)
     return assert_true(n < 0, "expected tiny error buffer to fail");
 }
 
-int main(void)
+static int run_tests(void)
 {
     if (test_find_top_level_field()) return 1;
     if (test_extract_raw_object_slice()) return 1;
@@ -199,6 +199,10 @@ int main(void)
     if (test_write_result_rejects_tiny_buffer()) return 1;
     if (test_write_error_rejects_tiny_buffer()) return 1;
 
-    printf("json tests passed\n");
     return 0;
+}
+
+int main(void)
+{
+    return test_report("JSON and JSON-RPC", run_tests());
 }

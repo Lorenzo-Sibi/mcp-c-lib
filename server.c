@@ -1,130 +1,58 @@
-#include "server.h"
+#include "server_storage.h"
 
-#include <stdarg.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
+#include "rpc_internal.h"
+#include "json_internal.h"
 #include "status.h"
 
-/* Server base APIs Implementation */
+#define MCP_META_PREFIX "\"_meta\":{"
+#define MCP_CACHE_HINTS "\"ttlMs\":0,\"cacheScope\":\"private\""
 
-#define MCP_SERVER_PARAM_CAP        MCP_MAX_MESSAGE_BYTES
-#define MCP_SERVER_TOOL_RESULT_CAP  MCP_MAX_RESPONSE_BYTES
-
-typedef struct {
-    const char *name;
-    const char *description;
-    const char *input_schema_json;
-    mcp_tool_fn callback;
-    void *userdata;
-} mcp_tool_entry;
-
-struct mcp_server {
-    mcp_transport *transport;
-    int next_msg_id;
-    mcp_server_state state;
-    const char *name;
-    const char *version;
-    mcp_tool_entry tools[MCP_MAX_TOOLS];
-    size_t tool_count;
-};
-
-
-mcp_server* mcp_server_create(const char *transport_str) {
-    if (strncmp(transport_str, MCP_TRANSPORT_STDIO, 5) == 0) {
-        return mcp_server_create_stdio("mcp-c-lib", "0.1.0");
+static int server_info(const char *server_name, const char *server_version, char *out, size_t cap)
+{
+    char name[256];
+    char version[128];
+    if (mcp_json_escape_string(name, sizeof(name), server_name) < 0 ||
+        mcp_json_escape_string(version, sizeof(version), server_version) < 0) {
+        return MCP_ERROR;
     }
-    return NULL;
+    int n = snprintf(out, cap, MCP_META_PREFIX "\"" MCP_META_SERVER "\":{\"name\":\"%s\",\"version\":\"%s\"}}",
+                     name, version);
+    return (n >= 0 && (size_t)n < cap) ? 0 : MCP_ERROR;
 }
 
-mcp_server* mcp_server_create_stdio(const char *name, const char *version) {
-    mcp_server* s = (mcp_server*)malloc(sizeof(*s));
-    if (!s) {
-        perror("malloc: mcp_server");
-        return NULL;
-    }
-
-    mcp_transport *transport = mcp_stdio_create_server_transport();
-    if (!transport) {
-        free(s);
-        return NULL;
-    }
-
-    s->transport = transport;
-    s->next_msg_id = 1;
-    s->state = MCP_SERVER_CREATED;
-    s->name = name ? name : "mcp-c-lib";
-    s->version = version ? version : "0.1.0";
+mcp_server *mcp_server_init(mcp_server *s, const char *name, const char *version)
+{
+    if (!s) return NULL;
+    s->transport = NULL;
+    s->release = NULL;
+    s->in_callback = 0;
+    if (server_info(name ? name : "mcp-c-lib", version ? version : MCP_LIBRARY_VERSION,
+                    s->info, sizeof(s->info)) != 0) return NULL;
     s->tool_count = 0;
     return s;
 }
 
-void mcp_server_destroy(mcp_server *s) {
-    if(!s) return;
-    s->transport->vtbl->close(s->transport);
-    free(s->transport);
-    free(s);
+void mcp_server_destroy(mcp_server *server)
+{
+    if (server && server->release) server->release(server);
 }
 
-int mcp_server_recv(mcp_server *s, char *out, size_t cap, int timeout_ms) {
-    if(!s || !out || cap == 0) return MCP_ERROR;
-    int result = s->transport->vtbl->recv_line(s->transport, out, cap, timeout_ms);
-    if(result == MCP_ERROR) {
-        perror("server recv");
-        return result;
-    }
-    fprintf(stderr, "[S] Received (%d bytes): %s", result, out);
-    if(result == 0) fprintf(stderr, "\n");
-    return result;
-}
-
-int mcp_server_send(mcp_server *s, const char *method, const char *params_json) {
-    if(!s || !method) return -1;
-    char buffer[1024];
-    char* content;
-    if (!params_json) content = "{\"jsonrpc\":\"2.0\",\"id\":%d,\"result\":{}}\n";
-    else content = "{\"jsonrpc\":\"2.0\",\"id\":%d,\"result\":{}}\n";
-
-    int n = snprintf(buffer, sizeof(buffer), content, s->next_msg_id++, params_json);
-    
-    if(n > 0 && (size_t)n < sizeof(buffer)) {
-        int result = s->transport->vtbl->send(s->transport, buffer, (size_t)n, 5000);
-        fprintf(stderr, "[S] Sending (%d bytes): %s", result, buffer);
-        return result;
-    }
-    return -1;
-}
-
-int mcp_server_run(mcp_server *server) {
-    if (!server || !server->transport) return MCP_ERROR;
-    if (server->transport->vtbl->open(server->transport, NULL) != 0) return MCP_ERROR;
-
-    for (;;) {
-        char msg[MCP_MAX_MESSAGE_BYTES] = { 0 };
-        char out[MCP_MAX_RESPONSE_BYTES] = { 0 };
-        int res = mcp_server_recv(server, msg, sizeof(msg), -1);
-        if (res == MCP_EOF) break;
-        if (res == MCP_TIMEOUT) continue;
-        if (res < 0) return MCP_ERROR;
-
-        int n = mcp_server_handle_message(server, msg, out, sizeof(out));
-        if (n < 0) return MCP_ERROR;
-        if (n > 0) {
-            int sent = server->transport->vtbl->send(server->transport, out, (size_t)n, MCP_DEFAULT_TIMEOUT_MS);
-            if (sent < 0) return MCP_ERROR;
-            sent = server->transport->vtbl->send(server->transport, "\n", 1, MCP_DEFAULT_TIMEOUT_MS);
-            if (sent < 0) return MCP_ERROR;
-            fprintf(stderr, "[S] Sending (%d bytes): %s\n", n, out);
-        }
-    }
-
-    return 0;
+jsmntype_t mcp_tool_get_argument(const mcp_tool_args *args, const char *key, mcp_json_slice *value)
+{
+    if (!value) return JSMN_UNDEFINED;
+    *value = (mcp_json_slice){0};
+    if (!args) return JSMN_UNDEFINED;
+    int index = mcp_json_get_member(args->source, args->tokens, args->index, key);
+    if (index < 0) return JSMN_UNDEFINED;
+    *value = mcp_json_get_slice(args->source, args->tokens[index]);
+    return args->tokens[index].type;
 }
 
 mcp_server_state mcp_server_get_state(const mcp_server *server) {
-    if (!server) return MCP_SERVER_CLOSING;
-    return server->state;
+    return server ? MCP_SERVER_READY : MCP_SERVER_CLOSING;
 }
 
 static int slice_eq(mcp_json_slice slice, const char *literal) {
@@ -136,27 +64,20 @@ static int write_server_error(char *out, size_t out_cap, const mcp_request *req,
     return mcp_rpc_write_error_with_id(out, out_cap, req ? &req->rpc_id : NULL, code, message, NULL);
 }
 
-static int appendf(char *out, size_t cap, size_t *used, const char *fmt, ...) {
-    if (!out || !used || *used >= cap) return MCP_ERROR;
-
-    va_list ap;
-    va_start(ap, fmt);
-    int n = vsnprintf(out + *used, cap - *used, fmt, ap);
-    va_end(ap);
-
-    if (n < 0 || (size_t)n >= cap - *used) {
-        if (cap > 0) out[0] = '\0';
-        return MCP_ERROR;
-    }
-
-    *used += (size_t)n;
+static int append(char *out, size_t cap, size_t *used, const char *text)
+{
+    size_t len = strlen(text);
+    if (len >= cap - *used) return MCP_ERROR;
+    memcpy(out + *used, text, len + 1);
+    *used += len;
     return 0;
 }
 
-static int copy_slice(char *out, size_t cap, mcp_json_slice slice) {
-    if (!out || cap == 0 || !slice.ptr || slice.len >= cap) return MCP_ERROR;
-    memcpy(out, slice.ptr, slice.len);
-    out[slice.len] = '\0';
+static int append_escaped(char *out, size_t cap, size_t *used, const char *text)
+{
+    int len = mcp_json_escape_string(out + *used, cap - *used, text);
+    if (len < 0) return MCP_ERROR;
+    *used += (size_t)len;
     return 0;
 }
 
@@ -176,128 +97,120 @@ static int find_tool(const mcp_server *server, mcp_json_slice name) {
     return -1;
 }
 
-static int write_tools_list(mcp_server *server, const mcp_request *req, char *out, size_t out_cap) {
-    char result[MCP_MAX_RESPONSE_BYTES];
-    size_t used = 0;
-
-    if (appendf(result, sizeof(result), &used, "{\"tools\":[") != 0) {
-        return write_server_error(out, out_cap, req, MCP_RPC_INTERNAL_ERROR, "tools/list response too large");
+/* Discovery and listing share the same response metadata and cache policy. */
+static int write_catalog(const mcp_server *server, int discover,
+                         char *out, size_t cap, size_t used)
+{
+    if (append(out, cap, &used, "{\"resultType\":\"complete\",") ||
+        append(out, cap, &used, server->info) ||
+        append(out, cap, &used, "," MCP_CACHE_HINTS ",")) return MCP_ERROR;
+    if (discover) {
+        if (append(out, cap, &used, "\"supportedVersions\":[\"" MCP_PROTOCOL_VERSION "\"],"
+                   "\"capabilities\":{\"tools\":{\"listChanged\":false}}}}")) return MCP_ERROR;
+        return (int)used;
     }
 
+    if (append(out, cap, &used, "\"tools\":[")) return MCP_ERROR;
     for (size_t i = 0; i < server->tool_count; i++) {
-        char name[256];
-        char description[512];
         const mcp_tool_entry *tool = &server->tools[i];
-
-        if (mcp_json_escape_string(name, sizeof(name), tool->name) < 0 ||
-            mcp_json_escape_string(description, sizeof(description), tool->description ? tool->description : "") < 0) {
-            return write_server_error(out, out_cap, req, MCP_RPC_INTERNAL_ERROR, "tool metadata too large");
-        }
-
-        if (appendf(result,
-                    sizeof(result),
-                    &used,
-                    "%s{\"name\":\"%s\",\"description\":\"%s\",\"inputSchema\":%s}",
-                    i == 0 ? "" : ",",
-                    name,
-                    description,
-                    tool->input_schema_json ? tool->input_schema_json : "{}") != 0) {
-            return write_server_error(out, out_cap, req, MCP_RPC_INTERNAL_ERROR, "tools/list response too large");
-        }
+        if ((i && append(out, cap, &used, ",")) ||
+            append(out, cap, &used, "{\"name\":\"") ||
+            append_escaped(out, cap, &used, tool->name) ||
+            append(out, cap, &used, "\",\"description\":\"") ||
+            append_escaped(out, cap, &used, tool->description) ||
+            append(out, cap, &used, "\",\"inputSchema\":") ||
+            append(out, cap, &used, tool->input_schema_json) ||
+            append(out, cap, &used, "}")) return MCP_ERROR;
     }
-
-    if (appendf(result, sizeof(result), &used, "]}") != 0) {
-        return write_server_error(out, out_cap, req, MCP_RPC_INTERNAL_ERROR, "tools/list response too large");
-    }
-
-    return mcp_rpc_write_result_with_id(out, out_cap, &req->rpc_id, result);
+    if (append(out, cap, &used, "]}}")) return MCP_ERROR;
+    return (int)used;
 }
 
-static int write_tool_call(mcp_server *server, const mcp_request *req, char *out, size_t out_cap) {
-    char params[MCP_SERVER_PARAM_CAP];
-    char arguments[MCP_SERVER_PARAM_CAP];
-    char result[MCP_SERVER_TOOL_RESULT_CAP];
-    jsmntok_t tokens[128];
-
-    if (!req->params_json.ptr || copy_slice(params, sizeof(params), req->params_json) != 0) {
-        return write_server_error(out, out_cap, req, MCP_RPC_INVALID_PARAMS, "Missing params");
+/* Preserve callback-defined fields and metadata. The server owns its identity. */
+static int finish_tool_result(char *result, size_t cap, jsmntok_t *tokens, const char *info)
+{
+    int len = mcp_json_measure(result, cap - 1);
+    if (len < 0 || strpbrk(result, "\r\n") ||
+        mcp_json_parse_bounded(result, len, tokens, MCP_RPC_TOKEN_CAP, 0) <= 0 ||
+        tokens[0].type != JSMN_OBJECT) {
+        return MCP_ERROR;
     }
-
-    int count = mcp_json_parse(params, tokens, 128);
-    if (count < 0 || count == 0 || tokens[0].type != JSMN_OBJECT) {
-        return write_server_error(out, out_cap, req, MCP_RPC_INVALID_PARAMS, "Invalid params");
+    int type = mcp_json_get_member(result, tokens, 0, "resultType");
+    int content = mcp_json_get_member(result, tokens, 0, "content");
+    int meta = mcp_json_get_member(result, tokens, 0, "_meta");
+    if (content < 0 || tokens[content].type != JSMN_ARRAY) return MCP_ERROR;
+    if (type >= 0 && (tokens[type].type != JSMN_STRING ||
+                      !mcp_json_match_token(result, tokens[type], "complete"))) return MCP_ERROR;
+    mcp_json_slice field = { info, strlen(info) };
+    if (meta >= 0) {
+        if (tokens[meta].type != JSMN_OBJECT ||
+            mcp_json_get_member(result, tokens, meta, MCP_META_SERVER) >= 0) return MCP_ERROR;
+        /* Reuse the inner serverInfo member without nesting a second _meta. */
+        field.ptr += sizeof(MCP_META_PREFIX) - 1;
+        field.len -= sizeof(MCP_META_PREFIX);
     }
-
-    int name_index = mcp_json_get_member(params, tokens, 0, "name");
-    if (name_index < 0 || tokens[name_index].type != JSMN_STRING) {
-        return write_server_error(out, out_cap, req, MCP_RPC_INVALID_PARAMS, "Missing tool name");
-    }
-
-    mcp_json_slice name = mcp_json_get_slice(params, tokens[name_index]);
-    int tool_index = find_tool(server, name);
-    if (tool_index < 0) {
-        return write_server_error(out, out_cap, req, MCP_RPC_INVALID_PARAMS, "Unknown tool");
-    }
-
-    int arguments_index = mcp_json_get_member(params, tokens, 0, "arguments");
-    if (arguments_index >= 0) {
-        if (tokens[arguments_index].type != JSMN_OBJECT ||
-            copy_slice(arguments, sizeof(arguments), mcp_json_get_slice(params, tokens[arguments_index])) != 0) {
-            return write_server_error(out, out_cap, req, MCP_RPC_INVALID_PARAMS, "Invalid tool arguments");
-        }
-    } else {
-        strcpy(arguments, "{}");
-    }
-
-    const mcp_tool_entry *tool = &server->tools[tool_index];
-    int tool_rc = tool->callback(req, arguments, result, sizeof(result), tool->userdata);
-    if (tool_rc != 0) {
-        snprintf(result,
-                 sizeof(result),
-                 "{\"content\":[{\"type\":\"text\",\"text\":\"tool failed\"}],\"isError\":true}");
-    }
-
-    return mcp_rpc_write_result_with_id(out, out_cap, &req->rpc_id, result);
+    if (mcp_rpc_prepend_member(result, cap, &tokens[meta >= 0 ? meta : 0], field)) return MCP_ERROR;
+    if (type < 0 && mcp_rpc_prepend_member(result, cap, &tokens[0],
+            MCP_RPC_LITERAL("\"resultType\":\"complete\""))) return MCP_ERROR;
+    return (int)strlen(result);
 }
 
-static int handle_initialize(mcp_server *server, const mcp_request *req, char *out, size_t out_cap) {
-    char name[256];
-    char version[128];
-    char result[1024];
-
-    if (mcp_json_escape_string(name, sizeof(name), server->name) < 0) {
-        return write_server_error(out, out_cap, req, MCP_RPC_INTERNAL_ERROR, "server name too long");
+static int write_tool_call(mcp_server *server, const mcp_request *req, const char *line,
+                           jsmntok_t *tokens, int params,
+                           char *out, size_t cap, size_t used)
+{
+    int name = mcp_json_get_member(line, tokens, params, "name");
+    if (name < 0 || tokens[name].type != JSMN_STRING) {
+        return write_server_error(out, cap, req, MCP_RPC_INVALID_PARAMS, "Missing tool name");
     }
-    if (mcp_json_escape_string(version, sizeof(version), server->version) < 0) {
-        return write_server_error(out, out_cap, req, MCP_RPC_INTERNAL_ERROR, "server version too long");
-    }
+    int index = find_tool(server, mcp_json_get_slice(line, tokens[name]));
+    if (index < 0) return write_server_error(out, cap, req, MCP_RPC_INVALID_PARAMS, "Unknown tool");
 
-    int n = snprintf(result, sizeof(result),
-                     "{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"tools\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"%s\",\"version\":\"%s\"}}",
-                     name,
-                     version);
-    if (n < 0 || (size_t)n >= sizeof(result)) {
-        return write_server_error(out, out_cap, req, MCP_RPC_INTERNAL_ERROR, "initialize response too large");
+    int args = mcp_json_get_member(line, tokens, params, "arguments");
+    if (args >= 0 && tokens[args].type != JSMN_OBJECT) {
+        return write_server_error(out, cap, req, MCP_RPC_INVALID_PARAMS, "Invalid tool arguments");
     }
+    mcp_tool_args arguments = { {"{}", 2}, line, tokens, args };
+    if (args >= 0) arguments.json = mcp_json_get_slice(line, tokens[args]);
 
-    server->state = MCP_SERVER_INITIALIZING;
-    return mcp_rpc_write_result_with_id(out, out_cap, &req->rpc_id, result);
+    /* Reserve one byte for the final JSON-RPC brace, in addition to the NUL. */
+    if (cap - used < 4) return MCP_ERROR;
+    char *result = out + used;
+    size_t result_cap = cap - used - 1;
+    result[0] = '\0';
+    const mcp_tool_entry *tool = &server->tools[index];
+    server->in_callback = 1;
+    int status = tool->callback(req, &arguments, result, result_cap, tool->userdata);
+    server->in_callback = 0;
+    if (status != 0) {
+        int n = snprintf(result, result_cap,
+                         "{\"content\":[{\"type\":\"text\",\"text\":\"tool failed\"}],\"isError\":true}");
+        if (n < 0 || (size_t)n >= result_cap) return MCP_ERROR;
+    }
+    /* Request slices point into line, so the token buffer can now be reused. */
+    int n = finish_tool_result(result, result_cap, tokens, server->info);
+    if (n < 0) return MCP_ERROR;
+    used += (size_t)n;
+    out[used++] = '}';
+    out[used] = '\0';
+    return (int)used;
 }
 
 int mcp_server_handle_message(mcp_server *server, const char *line, char *out, size_t out_cap) {
-    if (!server || !line || !out || out_cap == 0) return MCP_ERROR;
+    if (!server || server->in_callback || !line || !out || out_cap == 0) return MCP_ERROR;
 
+    int len = mcp_json_measure(line, MCP_MAX_MESSAGE_BYTES);
+    if (len < 0) return MCP_ERROR;
+    if (out_cap > MCP_MAX_RESPONSE_BYTES + 1u) out_cap = MCP_MAX_RESPONSE_BYTES + 1u;
     if (is_batch_message(line)) {
-        return mcp_rpc_write_error_with_id(out,
-                                      out_cap,
-                                      NULL,
-                                      MCP_RPC_INVALID_REQUEST,
-                                      "Batch messages are not supported",
-                                      NULL);
+        return mcp_rpc_write_error_with_id(out, out_cap, NULL, MCP_RPC_INVALID_REQUEST,
+                                           "Batch messages are not supported", NULL);
     }
 
     mcp_rpc_message msg;
-    int rc = mcp_rpc_decode(line, &msg);
+    jsmntok_t *tokens = server->tokens;
+    int params;
+    int rc = mcp_rpc_decode_tokens(line, len, &msg, tokens, &params);
     if (rc != 0) {
         const char *message = (rc == MCP_RPC_PARSE_ERROR) ? "Parse error" : "Invalid Request";
         mcp_rpc_id recovered_id;
@@ -308,38 +221,37 @@ int mcp_server_handle_message(mcp_server *server, const char *line, char *out, s
         return mcp_rpc_write_error_with_id(out, out_cap, error_id, rc, message, NULL);
     }
 
-    if (msg.kind == MCP_RPC_KIND_NOTIFICATION) {
-        if (slice_eq(msg.notification.method, MCP_METHOD_INITIALIZED)) {
-            server->state = MCP_SERVER_READY;
-        }
-        return 0;
-    }
-
-    if (msg.kind != MCP_RPC_KIND_REQUEST) {
-        return mcp_rpc_write_error_with_id(out, out_cap, NULL, MCP_RPC_INVALID_REQUEST, "Invalid Request", NULL);
-    }
+    if (msg.kind == MCP_RPC_KIND_NOTIFICATION) return 0;
 
     const mcp_request *req = &msg.request;
-    if (slice_eq(req->method, MCP_METHOD_INITIALIZE)) {
-        return handle_initialize(server, req, out, out_cap);
+    int meta = mcp_json_get_member(line, tokens, params, "_meta");
+    int version = mcp_json_get_member(line, tokens, meta, MCP_META_VERSION);
+    int caps = mcp_json_get_member(line, tokens, meta, MCP_META_CAPABILITIES);
+    if (version < 0 || tokens[version].type != JSMN_STRING ||
+        caps < 0 || tokens[caps].type != JSMN_OBJECT) {
+        return write_server_error(out, out_cap, req, MCP_RPC_INVALID_PARAMS,
+            "Expected params._meta with protocolVersion and clientCapabilities (MCP "
+            MCP_PROTOCOL_VERSION ")");
     }
-    if (slice_eq(req->method, MCP_METHOD_PING)) {
-        return mcp_rpc_write_result_with_id(out, out_cap, &req->rpc_id, "{}");
-    }
-    if (slice_eq(req->method, MCP_METHOD_TOOLS_LIST)) {
-        if (server->state != MCP_SERVER_READY) {
-            return write_server_error(out, out_cap, req, MCP_RPC_INVALID_REQUEST, "Server not initialized");
-        }
-        return write_tools_list(server, req, out, out_cap);
-    }
-    if (slice_eq(req->method, MCP_METHOD_TOOLS_CALL)) {
-        if (server->state != MCP_SERVER_READY) {
-            return write_server_error(out, out_cap, req, MCP_RPC_INVALID_REQUEST, "Server not initialized");
-        }
-        return write_tool_call(server, req, out, out_cap);
+    if (!mcp_json_match_token(line, tokens[version], MCP_PROTOCOL_VERSION)) {
+        return mcp_rpc_write_version_error(out, out_cap, &req->rpc_id,
+                                           mcp_json_get_slice(line, tokens[version]));
     }
 
-    return write_server_error(out, out_cap, req, MCP_RPC_METHOD_NOT_FOUND, "Method not found");
+    int discover = slice_eq(req->method, MCP_METHOD_SERVER_DISCOVER);
+    int call = slice_eq(req->method, MCP_METHOD_TOOLS_CALL);
+    if (!discover && !call && !slice_eq(req->method, MCP_METHOD_TOOLS_LIST)) {
+        return write_server_error(out, out_cap, req, MCP_RPC_METHOD_NOT_FOUND, "Method not found");
+    }
+
+    int prefix = mcp_rpc_write_result_prefix(out, out_cap, &req->rpc_id);
+    if (prefix < 0) return MCP_ERROR;
+    int n = call ? write_tool_call(server, req, line, tokens, params, out, out_cap, (size_t)prefix)
+                 : write_catalog(server, discover, out, out_cap, (size_t)prefix);
+    if (n < 0) {
+        return write_server_error(out, out_cap, req, MCP_RPC_INTERNAL_ERROR, "Invalid or oversized result");
+    }
+    return n;
 }
 
 int mcp_server_add_tool(mcp_server *server, const char *name, const char *description, const char *input_schema_json, mcp_tool_fn callback, void *userdata) {
@@ -354,7 +266,7 @@ int mcp_server_add_tool(mcp_server *server, const char *name, const char *descri
     mcp_tool_entry *tool = &server->tools[server->tool_count++];
     tool->name = name;
     tool->description = description ? description : "";
-    tool->input_schema_json = input_schema_json ? input_schema_json : "{}";
+    tool->input_schema_json = input_schema_json ? input_schema_json : "{\"type\":\"object\"}";
     tool->callback = callback;
     tool->userdata = userdata;
     return 0;

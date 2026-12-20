@@ -1,84 +1,78 @@
-CC = gcc
-CFLAGS = -Wall -Wextra -O2 -I.
-AR = ar
+# Build profiles
+PROFILE ?= host
+ifeq ($(PROFILE),host)
+BIN_DIR = bin
+CFLAGS ?= -O2
+else ifeq ($(PROFILE),embedded)
+BIN_DIR = bin/embedded
+CFLAGS ?= -Os
+PROFILE_FLAGS = -DMCP_EMBEDDED=1
+FRAME_LIMIT ?= 2048
+LIB_WARNINGS = -Wconversion -Wsign-conversion -Wshadow -Wcast-qual -Wvla \
+               -Wformat=2 -Wframe-larger-than=$(FRAME_LIMIT)
+else
+$(error Unknown PROFILE '$(PROFILE)'. Choose host or embedded)
+endif
 
-BINDIR = bin
-LIB_OBJS = transport.o spawn.o json.o rpc.o server.o client.o
-LIB_STATIC = $(BINDIR)/libmcp.a
-EXAMPLE_BIN = $(BINDIR)/stdio_demo
-ECHO_EXAMPLE_BIN = $(BINDIR)/echo_server
-TEST_BIN = $(BINDIR)/test_mcp
-JSON_TEST_BIN = $(BINDIR)/json_test
-SERVER_TEST_BIN = $(BINDIR)/server_dispatch_test
-E2E_TEST_BIN = $(BINDIR)/e2e_stdio_test
-OPAQUE_SERVER_TEST_BIN = $(BINDIR)/opaque_server_compile_fail.checked
-TEST_BINS = $(TEST_BIN) $(JSON_TEST_BIN) $(SERVER_TEST_BIN) $(E2E_TEST_BIN) $(OPAQUE_SERVER_TEST_BIN)
+WARNINGS = -Wall -Wextra -Wpedantic -Wstrict-prototypes -Wmissing-prototypes
+COMPILE = $(CC) -I. $(PROFILE_FLAGS) $(CPPFLAGS) -std=c99 $(WARNINGS) $(CFLAGS)
+DEPS = -MMD -MP -MF $@.d -MT $@
 
-.PHONY: all clean test
+# Build targets
+NO_HEAP_OBJS = $(addprefix $(BIN_DIR)/,json.o rpc.o server.o client.o)
+CORE_OBJS = $(NO_HEAP_OBJS) $(BIN_DIR)/server_alloc.o
+LIB_OBJS = $(CORE_OBJS) $(addprefix $(BIN_DIR)/,transport.o mcp_stdio.o spawn.o)
+CORE_LIB = $(BIN_DIR)/libmcp_core.a
+LIB = $(BIN_DIR)/libmcp.a
 
-all: $(LIB_STATIC) $(EXAMPLE_BIN) $(ECHO_EXAMPLE_BIN) $(TEST_BINS)
+EXAMPLES = $(addprefix $(BIN_DIR)/,memory_demo stdio_demo echo_server)
+CORE_TESTS = $(addprefix $(BIN_DIR)/,json_test server_dispatch_test core_test)
+TESTS = $(CORE_TESTS) $(BIN_DIR)/test_mcp $(BIN_DIR)/e2e_stdio_test
 
-$(BINDIR):
-	mkdir -p $(BINDIR)
+.PHONY: all core lib clean
+all: core lib $(EXAMPLES) $(TESTS)
+core: $(CORE_LIB)
+lib: $(LIB)
 
-spawn.o: spawn.c mcp.h mcp_stdio.h server.h
-	$(CC) $(CFLAGS) -c spawn.c -o $@
+$(BIN_DIR):
+	mkdir -p $@
 
-transport.o: transport.c transport.h mcp_stdio.h mcp_stdio_internal.h status.h
-	$(CC) $(CFLAGS) -c transport.c -o $@
+$(BIN_DIR)/%.o: %.c Makefile $(BIN_DIR)/.flags
+	$(COMPILE) $(LIB_WARNINGS) $(DEPS) -c $< -o $@
 
-server.o: server.c server.h transport.h rpc.h status.h
-	$(CC) $(CFLAGS) -c server.c -o $@
+# Replace each archive to drop obsolete objects.
+$(CORE_LIB): $(CORE_OBJS)
+$(LIB): $(LIB_OBJS)
+$(CORE_LIB) $(LIB):
+	$(AR) rcs $@.tmp $^
+	mv $@.tmp $@
 
-client.o: client.c mcp.h transport.h status.h
-	$(CC) $(CFLAGS) -c client.c -o $@
+$(BIN_DIR)/memory_demo: examples/memory_demo.c $(CORE_LIB)
+$(BIN_DIR)/stdio_demo:  examples/stdio_demo.c $(LIB)
+$(BIN_DIR)/echo_server: examples/echo_server.c $(LIB)
 
-json.o: json.c json.h json_internal.h mcp_config.h third_party/jsmn/jsmn.h
-	$(CC) $(CFLAGS) -c json.c -o $@
+$(BIN_DIR)/json_test:            tests/json_test.c $(CORE_LIB)
+$(BIN_DIR)/server_dispatch_test: tests/server_dispatch_test.c $(CORE_LIB)
+$(BIN_DIR)/core_test:            tests/core_test.c $(CORE_LIB)
+$(BIN_DIR)/test_mcp:             tests/stdio_test.c $(LIB)
+$(BIN_DIR)/e2e_stdio_test:       tests/e2e_stdio_test.c $(LIB) | $(BIN_DIR)/echo_server
 
-rpc.o: rpc.c rpc.h json.h status.h
-	$(CC) $(CFLAGS) -c rpc.c -o $@
-
-$(LIB_OBJS): mcp_config.h
-
-$(LIB_STATIC): $(LIB_OBJS) | $(BINDIR)
-	$(AR) rcs $@ $^
-
-$(EXAMPLE_BIN): examples/stdio_demo.c $(LIB_OBJS) | $(BINDIR)
-	$(CC) $(CFLAGS) -o $@ $^
-
-$(ECHO_EXAMPLE_BIN): examples/echo_server.c $(LIB_OBJS) | $(BINDIR)
-	$(CC) $(CFLAGS) -o $@ $^
-
-$(TEST_BIN): tests/stdio_test.c $(LIB_OBJS) | $(BINDIR)
-	$(CC) $(CFLAGS) -o $@ $^
-
-$(JSON_TEST_BIN): tests/json_test.c json.o rpc.o | $(BINDIR)
-	$(CC) $(CFLAGS) -o $@ $^
-
-$(SERVER_TEST_BIN): tests/server_dispatch_test.c $(LIB_OBJS) | $(BINDIR)
-	$(CC) $(CFLAGS) -o $@ $^
-
-$(E2E_TEST_BIN): tests/e2e_stdio_test.c $(ECHO_EXAMPLE_BIN) | $(BINDIR)
-	$(CC) $(CFLAGS) -o $@ tests/e2e_stdio_test.c
-
-$(OPAQUE_SERVER_TEST_BIN): tests/opaque_server_compile_fail.c server.h | $(BINDIR)
-	if $(CC) $(CFLAGS) -c tests/opaque_server_compile_fail.c -o $(BINDIR)/opaque_server_compile_fail.o 2>$(BINDIR)/opaque_server_compile_fail.err; then \
-		cat $(BINDIR)/opaque_server_compile_fail.err; \
-		echo "expected mcp_server internals to be opaque"; \
-		rm -f $(BINDIR)/opaque_server_compile_fail.o; \
-		exit 1; \
-	else \
-		rm -f $(BINDIR)/opaque_server_compile_fail.o $(BINDIR)/opaque_server_compile_fail.err; \
-		touch $@; \
-	fi
-
-test: $(TEST_BINS)
-	$(TEST_BIN)
-	$(JSON_TEST_BIN)
-	$(SERVER_TEST_BIN)
-	$(E2E_TEST_BIN)
+# The .d files also list headers and SDK metadata. Keep only build inputs.
+$(EXAMPLES) $(TESTS):
+	$(COMPILE) $(DEPS) $(LDFLAGS) -o $@ $(filter %.c %.o %.a,$^) $(LDLIBS)
 
 clean:
-	rm -f $(LIB_OBJS) mcp.o mcp-client.o
-	rm -rf $(BINDIR)
+	rm -f $(notdir $(LIB_OBJS)) mcp.o mcp-client.o
+	rm -rf $(BIN_DIR)
+
+# Rebuild on changes to compiler flags or included headers.
+BUILD_FLAGS := $(strip $(COMPILE) $(LIB_WARNINGS) $(LDFLAGS) $(LDLIBS))
+ifneq ($(BUILD_FLAGS),$(shell cat $(BIN_DIR)/.flags 2>/dev/null))
+.PHONY: $(BIN_DIR)/.flags
+endif
+$(BIN_DIR)/.flags: export MCP_BUILD_FLAGS = $(BUILD_FLAGS)
+$(BIN_DIR)/.flags: | $(BIN_DIR)
+	@printf '%s\n' "$$MCP_BUILD_FLAGS" > $@
+
+include tests/checks.mk
+-include $(addsuffix .d,$(LIB_OBJS) $(EXAMPLES) $(TESTS))

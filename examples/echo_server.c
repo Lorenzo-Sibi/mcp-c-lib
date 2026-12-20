@@ -1,22 +1,9 @@
-#include "mcp.h"
+#include "mcp_stdio.h"
 
 #include <stdio.h>
-#include <string.h>
-
-static int write_tool_error(char *result_json, size_t result_cap, const char *message)
-{
-    char escaped[512];
-    if (mcp_json_escape_string(escaped, sizeof(escaped), message) < 0) return -1;
-
-    int n = snprintf(result_json,
-                     result_cap,
-                     "{\"content\":[{\"type\":\"text\",\"text\":\"%s\"}],\"isError\":true}",
-                     escaped);
-    return (n >= 0 && (size_t)n < result_cap) ? 0 : -1;
-}
 
 static int echo_tool(const mcp_request *req,
-                     const char *arguments_json,
+                     const mcp_tool_args *args,
                      char *result_json,
                      size_t result_cap,
                      void *userdata)
@@ -24,45 +11,24 @@ static int echo_tool(const mcp_request *req,
     (void)req;
     (void)userdata;
 
-    if (!arguments_json) {
-        return write_tool_error(result_json, result_cap, "missing arguments");
+    mcp_json_slice text;
+    if (mcp_tool_get_argument(args, "text", &text) != JSMN_STRING) {
+        int n = snprintf(result_json, result_cap,
+                         "{\"content\":[{\"type\":\"text\",\"text\":\"missing text\"}],\"isError\":true}");
+        return (n >= 0 && (size_t)n < result_cap) ? 0 : -1;
     }
 
-    jsmntok_t tokens[64];
-    int count = mcp_json_parse(arguments_json, tokens, 64);
-    if (count < 0 || count == 0 || tokens[0].type != JSMN_OBJECT) {
-        return write_tool_error(result_json, result_cap, "invalid arguments");
-    }
-
-    int text_index = mcp_json_get_member(arguments_json, tokens, 0, "text");
-    if (text_index < 0 || tokens[text_index].type != JSMN_STRING) {
-        return write_tool_error(result_json, result_cap, "missing text");
-    }
-
-    mcp_json_slice text = mcp_json_get_slice(arguments_json, tokens[text_index]);
-    char raw[512];
-    char escaped[1024];
-    if (!text.ptr || text.len >= sizeof(raw)) {
-        return write_tool_error(result_json, result_cap, "text too large");
-    }
-
-    memcpy(raw, text.ptr, text.len);
-    raw[text.len] = '\0';
-
-    if (mcp_json_escape_string(escaped, sizeof(escaped), raw) < 0) {
-        return write_tool_error(result_json, result_cap, "text too large");
-    }
-
+    /* jsmn returns the original JSON string contents, including any escapes. */
     int n = snprintf(result_json,
                      result_cap,
-                     "{\"content\":[{\"type\":\"text\",\"text\":\"%s\"}],\"isError\":false}",
-                     escaped);
+                     "{\"content\":[{\"type\":\"text\",\"text\":\"%.*s\"}],\"isError\":false}",
+                     (int)text.len, text.ptr);
     return (n >= 0 && (size_t)n < result_cap) ? 0 : -1;
 }
 
 int main(void)
 {
-    mcp_server *server = mcp_server_create_stdio("mcp-c-lib-echo", "0.1.0");
+    mcp_server *server = mcp_server_create_stdio("mcp-c-lib-echo", NULL);
     if (!server) {
         fprintf(stderr, "failed to create server\n");
         return 1;

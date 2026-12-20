@@ -1,96 +1,59 @@
-#include "mcp.h"
+#include "mcp_stdio.h"
+#include "test_report.h"
 
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/wait.h>
-
-static int send_raw(mcp_client *client, const char *line)
-{
-    return client->transport->vtbl->send(client->transport, line, strlen(line), 5000);
-}
-
-static int test_ping_round_trip(void) {
-    int rc = 0;
-    char msg[1024] = {0};
-
-    mcp_stdio_child ch = mcp_stdio_spawn_server(NULL);
-    mcp_client* client = mcp_client_create("stdio");
-    if (!client) {
-        fprintf(stderr, "client allocation failed\n");
-        return 1;
-    }
-
-    mcp_stdio_bind_fds(client->transport, ch.from_child_r, ch.to_child_w, 1, 1);
-    if (client->transport->vtbl->open(client->transport, NULL) != 0) {
-        fprintf(stderr, "transport open failed\n");
-        rc = 1;
-        goto cleanup_client;
-    }
-
-    if (send_raw(client, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"stdio-test\",\"version\":\"0\"}}}\n") <= 0) {
-        fprintf(stderr, "initialize send failed\n");
-        rc = 1;
-        goto cleanup_transport;
-    }
-
-    if (mcp_client_recv(client, msg, sizeof(msg), 5000) <= 0) {
-        fprintf(stderr, "initialize recv failed\n");
-        rc = 1;
-        goto cleanup_transport;
-    }
-
-    if (strstr(msg, "\"id\":1") == NULL ||
-        strstr(msg, "\"protocolVersion\":\"2025-11-25\"") == NULL) {
-        fprintf(stderr, "unexpected initialize response: %s\n", msg);
-        rc = 1;
-        goto cleanup_transport;
-    }
-
-    if (send_raw(client, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n") <= 0) {
-        fprintf(stderr, "initialized notification send failed\n");
-        rc = 1;
-        goto cleanup_transport;
-    }
-
-    if (send_raw(client, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n") <= 0) {
-        fprintf(stderr, "ping send failed\n");
-        rc = 1;
-        goto cleanup_transport;
-    }
-
-    memset(msg, 0, sizeof(msg));
-    if (mcp_client_recv(client, msg, sizeof(msg), 5000) <= 0) {
-        fprintf(stderr, "ping recv failed\n");
-        rc = 1;
-        goto cleanup_transport;
-    }
-
-    if (strstr(msg, "\"id\":2") == NULL ||
-        strstr(msg, "\"result\":{}") == NULL) {
-        fprintf(stderr, "unexpected ping response: %s\n", msg);
-        rc = 1;
-    }
-
-cleanup_transport:
-    client->transport->vtbl->close(client->transport);
-
-cleanup_client:
-    mcp_client_destroy(client);
-
-    int status = 0;
-    waitpid(ch.pid, &status, 0);
-    if (!WIFEXITED(status)) {
-        fprintf(stderr, "server did not exit cleanly\n");
-        rc = 1;
-    }
-
-    return rc;
-}
+#include <unistd.h>
 
 #define CHECK(expr) do { \
     if (!(expr)) { fprintf(stderr, "failed at line %d: %s\n", __LINE__, #expr); return 1; } \
 } while (0)
+
+static int capture(mcp_transport *transport, const char *data, size_t len, int timeout_ms)
+{
+    (void)timeout_ms;
+    if (len >= 1024) return MCP_ERROR;
+    char *line = transport->impl;
+    memcpy(line, data, len);
+    line[len] = '\0';
+    return (int)len;
+}
+
+static int test_client_metadata(void)
+{
+    char line[1024];
+    const mcp_transport_vtbl vtbl = {.send = capture};
+    mcp_transport transport = {.vtbl = &vtbl, .impl = line};
+    mcp_client client = {.transport = &transport, .next_msg_id = 1};
+    CHECK(mcp_client_send(&client, MCP_METHOD_TOOLS_CALL,
+          "{\"name\":\"echo\",\"arguments\":{\"text\":\"hello\"},\"_meta\":{\"progressToken\":9}}") > 0);
+    CHECK(strstr(line, "\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\""));
+    CHECK(strstr(line, "\"io.modelcontextprotocol/clientCapabilities\":{}"));
+    CHECK(strstr(line, "\"io.modelcontextprotocol/clientInfo\":{"));
+    CHECK(strstr(line, "\"progressToken\":9"));
+    CHECK(strstr(line, "\"arguments\":{\"text\":\"hello\"}"));
+    CHECK(strstr(line, "\"_meta\"") && !strstr(strstr(line, "\"_meta\"") + 1, "\"_meta\""));
+    CHECK(line[strlen(line) - 1] == '\n');
+
+    CHECK(mcp_client_send(&client, MCP_METHOD_TOOLS_LIST, "{\"_meta\":{"
+          "\"io.modelcontextprotocol/clientCapabilities\":{\"elicitation\":{}},"
+          "\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\","
+          "\"io.modelcontextprotocol/clientInfo\":{\"name\":\"mine\",\"version\":\"1\"}}}") > 0);
+    CHECK(strstr(line, "\"elicitation\":{}") && strstr(line, "\"name\":\"mine\""));
+    CHECK(!strstr(line, "mcp-c-lib") && !strstr(line, "clientCapabilities\":{}"));
+
+    CHECK(mcp_client_send(&client, MCP_METHOD_CANCELLED, "{\"requestId\":2}") > 0);
+    CHECK(!strstr(line, "\"id\":") && !strstr(line, "\"_meta\""));
+    CHECK(strstr(line, "\"method\":\"notifications/cancelled\""));
+    CHECK(mcp_client_send(&client, MCP_METHOD_TOOLS_LIST, "[]") == MCP_ERROR);
+    CHECK(mcp_client_send(&client, MCP_METHOD_TOOLS_LIST, "{\"_meta\":true}") == MCP_ERROR);
+    CHECK(mcp_client_send(&client, MCP_METHOD_TOOLS_LIST, "{\"_meta\":{"
+          "\"io.modelcontextprotocol/protocolVersion\":\"2025-11-25\"}}") == MCP_ERROR);
+    CHECK(client.next_msg_id == 3);
+    return 0;
+}
 
 static int test_stdio_frames(void)
 {
@@ -143,13 +106,59 @@ static int test_stdio_frames(void)
     return 0;
 }
 
-int main(void) {
-    if (test_stdio_frames()) return 1;
-    if (test_ping_round_trip() != 0) {
-        fprintf(stderr, "test_ping_round_trip failed\n");
-        return 1;
-    }
+static int test_detached_handles(void)
+{
+    char out[16];
+    mcp_server *server = mcp_server_create_core(NULL, NULL);
+    CHECK(server);
+    CHECK(mcp_server_run(server) == MCP_ERROR);
+    CHECK(mcp_server_run_with_buffer(server, out, sizeof(out)) == MCP_ERROR);
+    CHECK(mcp_server_send(server, "notifications/progress", NULL) == MCP_ERROR);
+    CHECK(mcp_server_recv(server, out, sizeof(out), 0) == MCP_ERROR);
+    mcp_server_destroy(server);
 
-    printf("ping round trip succeeded\n");
+    mcp_client client = MCP_CLIENT_INIT;
+    CHECK(mcp_client_send(&client, MCP_METHOD_TOOLS_LIST, NULL) == MCP_ERROR);
+    CHECK(client.next_msg_id == 1);
+    CHECK(mcp_client_recv(&client, out, sizeof(out), 0) == MCP_ERROR);
     return 0;
+}
+
+static int test_round_trip(mcp_client *client)
+{
+    char msg[1024];
+    CHECK(client->transport->vtbl->open(client->transport, NULL) == 0);
+    CHECK(mcp_client_send(client, MCP_METHOD_SERVER_DISCOVER, NULL) > 0);
+    CHECK(mcp_client_recv(client, msg, sizeof(msg), 5000) > 0);
+    CHECK(strstr(msg, "\"id\":1") && strstr(msg, "\"supportedVersions\":[\"2026-07-28\"]"));
+    CHECK(mcp_client_send(client, MCP_METHOD_CANCELLED, "{\"requestId\":1}") > 0);
+    CHECK(mcp_client_send(client, MCP_METHOD_TOOLS_LIST, "{}") > 0);
+    CHECK(mcp_client_recv(client, msg, sizeof(msg), 5000) > 0);
+    CHECK(strstr(msg, "\"id\":2") && strstr(msg, "\"tools\":[]"));
+    CHECK(strstr(msg, "\"resultType\":\"complete\""));
+    return 0;
+}
+
+static int run_tests(void)
+{
+    CHECK(test_client_metadata() == 0);
+    CHECK(test_stdio_frames() == 0);
+    CHECK(test_detached_handles() == 0);
+    mcp_stdio_child ch = mcp_stdio_spawn_server(NULL);
+    if (ch.pid < 0) return 1;
+    mcp_client *client = mcp_client_create(MCP_TRANSPORT_STDIO);
+    CHECK(client);
+    mcp_stdio_bind_fds(client->transport, ch.from_child_r, ch.to_child_w, 1, 1);
+    int rc = test_round_trip(client);
+    mcp_client_destroy(client);
+
+    int status;
+    CHECK(waitpid(ch.pid, &status, 0) == ch.pid);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    return rc;
+}
+
+int main(void)
+{
+    return test_report("Stdio client", run_tests());
 }

@@ -1,31 +1,41 @@
-#include "rpc.h"
+#include "rpc_internal.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "status.h"
+#include "json_internal.h"
 
-
-static int parse_long_token(const char *json, jsmntok_t token, long *out)
+int mcp_rpc_prepend_member(char *json, size_t cap, jsmntok_t *object, mcp_json_slice member)
 {
-    if (!json || !out || token.type != JSMN_PRIMITIVE || token.start < 0 || token.end <= token.start) {
-        return MCP_RPC_INVALID_REQUEST;
-    }
+    if (object->type != JSMN_OBJECT) return MCP_ERROR;
+    size_t len = strlen(json);
+    size_t extra = member.len + (object->size > 0 ? 1u : 0u);
+    if (len >= cap || extra >= cap - len) return MCP_ERROR;
 
-    size_t len = (size_t)(token.end - token.start);
-    if (len >= 64) return MCP_RPC_INVALID_REQUEST;
-
-    char buf[64];
-    memcpy(buf, json + token.start, len);
-    buf[len] = '\0';
-
-    char *end = NULL;
-    long value = strtol(buf, &end, 10);
-    if (!end || *end != '\0') return MCP_RPC_INVALID_REQUEST;
-
-    *out = value;
+    size_t start = (size_t)object->start + 1;
+    memmove(json + start + extra, json + start, len - start + 1);
+    memcpy(json + start, member.ptr, member.len);
+    if (object->size > 0) json[start + member.len] = ',';
+    object->size++;
     return 0;
+}
+
+int mcp_rpc_write_notification(char *out, size_t cap, const char *method, const char *params, jsmntok_t *tokens)
+{
+    char escaped[256];
+    if (mcp_json_escape_string(escaped, sizeof(escaped), method) < 0) return MCP_ERROR;
+    if (params) {
+        int len = mcp_json_measure(params, MCP_MAX_MESSAGE_BYTES);
+        int count = mcp_json_parse_bounded(params, len, tokens, MCP_RPC_TOKEN_CAP, 1);
+        if (count < 1 || count + 6 > MCP_RPC_TOKEN_CAP || tokens[0].type != JSMN_OBJECT ||
+            strpbrk(params, "\r\n")) return MCP_ERROR;
+    }
+    int n = snprintf(out, cap, "{\"jsonrpc\":\"2.0\",\"method\":\"%s\"%s%s}",
+                     escaped, params ? ",\"params\":" : "", params ? params : "");
+    return (n >= 0 && (size_t)n < cap) ? n : MCP_ERROR;
 }
 
 static int parse_long_slice(const char *ptr, size_t len, long *out)
@@ -37,8 +47,9 @@ static int parse_long_slice(const char *ptr, size_t len, long *out)
     buf[len] = '\0';
 
     char *end = NULL;
+    errno = 0;
     long value = strtol(buf, &end, 10);
-    if (!end || *end != '\0') return MCP_RPC_INVALID_REQUEST;
+    if (errno == ERANGE || !end || *end != '\0') return MCP_RPC_INVALID_REQUEST;
 
     *out = value;
     return 0;
@@ -150,7 +161,7 @@ static int parse_recoverable_id_value(const char *p, mcp_rpc_id *out)
 
 int mcp_rpc_recover_id(const char *json, mcp_rpc_id *out)
 {
-    if (!json || !out) return MCP_RPC_INVALID_REQUEST;
+    if (!out || mcp_json_measure(json, MCP_MAX_MESSAGE_BYTES) < 0) return MCP_RPC_INVALID_REQUEST;
 
     memset(out, 0, sizeof(*out));
     out->type = MCP_RPC_ID_NONE;
@@ -185,12 +196,19 @@ int mcp_rpc_recover_id(const char *json, mcp_rpc_id *out)
 
 int mcp_rpc_decode(const char *json, mcp_rpc_message *out)
 {
+    jsmntok_t tokens[MCP_RPC_TOKEN_CAP];
+    int params_index;
+    return mcp_rpc_decode_tokens(json, mcp_json_measure(json, MCP_MAX_MESSAGE_BYTES), out, tokens, &params_index);
+}
+
+int mcp_rpc_decode_tokens(const char *json, int len, mcp_rpc_message *out,
+                          jsmntok_t tokens[MCP_RPC_TOKEN_CAP], int *params_index)
+{
     if (!json || !out) return MCP_RPC_INVALID_REQUEST;
 
     clear_message(out);
 
-    jsmntok_t tokens[MCP_RPC_TOKEN_CAP];
-    int count = mcp_json_parse(json, tokens, MCP_RPC_TOKEN_CAP);
+    int count = mcp_json_parse_bounded(json, len, tokens, MCP_RPC_TOKEN_CAP, 0);
     if (count < 0) return MCP_RPC_PARSE_ERROR;
     if (count == 0 || tokens[0].type != JSMN_OBJECT) return MCP_RPC_INVALID_REQUEST;
 
@@ -206,14 +224,14 @@ int mcp_rpc_decode(const char *json, mcp_rpc_message *out)
         return MCP_RPC_INVALID_REQUEST;
     }
 
-    int params_index = mcp_json_get_member(json, tokens, 0, "params");
-    mcp_json_slice params = {0};
-    if (params_index > 0) {
-        params = mcp_json_get_slice(json, tokens[params_index]);
+    *params_index = mcp_json_get_member(json, tokens, 0, "params");
+    mcp_json_slice params = { 0 };
+    if (*params_index > 0) {
+        params = mcp_json_get_slice(json, tokens[*params_index]);
     }
 
     int id_index = mcp_json_get_member(json, tokens, 0, "id");
-    if (id_index < 0) {
+    if (id_index < 0) { // case notification
         out->kind = MCP_RPC_KIND_NOTIFICATION;
         out->notification.method = mcp_json_get_slice(json, tokens[method_index]);
         out->notification.params_json = params;
@@ -241,7 +259,8 @@ int mcp_rpc_decode(const char *json, mcp_rpc_message *out)
     }
 
     long id = 0;
-    int rc = parse_long_token(json, tokens[id_index], &id);
+    mcp_json_slice num = mcp_json_get_slice(json, tokens[id_index]);
+    int rc = parse_long_slice(num.ptr, num.len, &id);
     if (rc != 0) return rc;
 
     out->kind = MCP_RPC_KIND_REQUEST;
@@ -253,22 +272,41 @@ int mcp_rpc_decode(const char *json, mcp_rpc_message *out)
     return 0;
 }
 
-int mcp_rpc_write_result_with_id(char *out, size_t cap, const mcp_rpc_id *id, const char *result_json)
+int mcp_rpc_write_result_prefix(char *out, size_t cap, const mcp_rpc_id *id)
 {
     if (!out || cap == 0) return MCP_ERROR;
-    if (!result_json) result_json = "{}";
-
     char id_member[256];
-    int id_len = write_id_member(id_member, sizeof(id_member), id);
-    if (id_len < 0) return MCP_ERROR;
+    if (write_id_member(id_member, sizeof(id_member), id) < 0) return MCP_ERROR;
+    int n = snprintf(out, cap, "{\"jsonrpc\":\"2.0\",%s,\"result\":", id_member);
+    return (n >= 0 && (size_t)n < cap) ? n : MCP_ERROR;
+}
 
-    int n = snprintf(out, cap, "{\"jsonrpc\":\"2.0\",%s,\"result\":%s}", id_member, result_json);
-    if (n < 0 || (size_t)n >= cap) {
-        if (cap > 0) out[0] = '\0';
+int mcp_rpc_write_result_with_id(char *out, size_t cap, const mcp_rpc_id *id,
+                                 const char *result_json)
+{
+    int prefix = mcp_rpc_write_result_prefix(out, cap, id);
+    if (prefix < 0) return MCP_ERROR;
+    size_t remaining = cap - (size_t)prefix;
+    int n = snprintf(out + prefix, remaining, "%s}",
+                     result_json ? result_json : "{\"resultType\":\"complete\"}");
+    if (n < 0 || (size_t)n >= remaining) {
+        out[0] = '\0';
         return MCP_ERROR;
     }
+    return prefix + n;
+}
 
-    return n;
+int mcp_rpc_write_version_error(char *out, size_t cap, const mcp_rpc_id *id,
+                                mcp_json_slice requested)
+{
+    char id_member[256];
+    if (write_id_member(id_member, sizeof(id_member), id) < 0) return MCP_ERROR;
+    /* requested is the still-escaped content of a JSON string token. */
+    int n = snprintf(out, cap,
+        "{\"jsonrpc\":\"2.0\",%s,\"error\":{\"code\":%d,\"message\":\"Unsupported protocol version\","
+        "\"data\":{\"supported\":[\"" MCP_PROTOCOL_VERSION "\"],\"requested\":\"%.*s\"}}}",
+        id_member, MCP_RPC_UNSUPPORTED_PROTOCOL_VERSION, (int)requested.len, requested.ptr);
+    return (n >= 0 && (size_t)n < cap) ? n : MCP_ERROR;
 }
 
 int mcp_rpc_write_result(char *out, size_t cap, long id, const char *result_json)
@@ -277,34 +315,31 @@ int mcp_rpc_write_result(char *out, size_t cap, long id, const char *result_json
     return mcp_rpc_write_result_with_id(out, cap, &rpc_id, result_json);
 }
 
-int mcp_rpc_write_error_with_id(char *out,
-                           size_t cap,
-                           const mcp_rpc_id *id,
-                           int code,
-                           const char *message,
-                           const char *data_json)
+int mcp_rpc_write_error_with_id(char *out, size_t cap, const mcp_rpc_id *id,
+                                int code, const char *message, const char *data_json)
 {
     if (!out || cap == 0 || !message) return MCP_ERROR;
 
     char escaped[256];
     if (mcp_json_escape_string(escaped, sizeof(escaped), message) < 0) return MCP_ERROR;
 
-    char id_member[256];
-    int id_len = write_id_member(id_member, sizeof(id_member), id);
-    if (id_len < 0) return MCP_ERROR;
+    char id_member[256] = "";
+    if (id && id->type != MCP_RPC_ID_NONE &&
+        write_id_member(id_member, sizeof(id_member), id) < 0) return MCP_ERROR;
+    const char *separator = id_member[0] ? "," : "";
 
     int n;
     if (data_json) {
         n = snprintf(out, cap,
-                     "{\"jsonrpc\":\"2.0\",%s,\"error\":{\"code\":%d,\"message\":\"%s\",\"data\":%s}}",
-                     id_member,
+                     "{\"jsonrpc\":\"2.0\",%s%s\"error\":{\"code\":%d,\"message\":\"%s\",\"data\":%s}}",
+                     id_member, separator,
                      code,
                      escaped,
                      data_json);
     } else {
         n = snprintf(out, cap,
-                     "{\"jsonrpc\":\"2.0\",%s,\"error\":{\"code\":%d,\"message\":\"%s\"}}",
-                     id_member,
+                     "{\"jsonrpc\":\"2.0\",%s%s\"error\":{\"code\":%d,\"message\":\"%s\"}}",
+                     id_member, separator,
                      code,
                      escaped);
     }
